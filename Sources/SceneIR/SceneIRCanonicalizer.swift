@@ -63,9 +63,10 @@ public enum SceneIRCanonicalizer {
             return payload
 
         case .shape(let shapePayload):
-            // Canonicalize fill.color (TrackColor) and fill.opacity (TrackFloat)
+            // Canonicalize path (TrackPath), fill.color (TrackColor) and fill.opacity (TrackFloat)
+            let canonicalizedPath = shapePayload.path.map { canonicalizeTrackPath($0) }
             let canonicalizedFill = shapePayload.fill.map { canonicalizeFillSpec($0) }
-            return .shape(ShapePayload(path: shapePayload.path, fill: canonicalizedFill))
+            return .shape(ShapePayload(path: canonicalizedPath, fill: canonicalizedFill))
         }
     }
 

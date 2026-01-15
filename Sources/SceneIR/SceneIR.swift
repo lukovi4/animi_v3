@@ -158,7 +158,7 @@ extension SceneIRNode: Codable {
             }
 
         case .shape:
-            let path = try container.decodeIfPresent(PathValue.self, forKey: .path)
+            let path = try container.decodeIfPresent(TrackPath.self, forKey: .path)
             let fill = try container.decodeIfPresent(FillSpec.self, forKey: .fill)
             if path != nil || fill != nil {
                 payload = .shape(ShapePayload(path: path, fill: fill))
@@ -224,11 +224,12 @@ public struct ImagePayload: Codable, Equatable {
 
 /// Shape node payload (fill-only in v1).
 /// path and fill are optional for parsing, but validator requires them.
+/// PR#4: path is TrackPath (can be animated), not just PathValue.
 public struct ShapePayload: Codable, Equatable {
-    public let path: PathValue?
+    public let path: TrackPath?
     public let fill: FillSpec?
 
-    public init(path: PathValue?, fill: FillSpec?) {
+    public init(path: TrackPath?, fill: FillSpec?) {
         self.path = path
         self.fill = fill
     }

@@ -155,4 +155,44 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
             XCTAssertEqual(error.category, "TEMPLATE_INVALID")
         }
     }
+
+    // MARK: - PR#4: AnimId Tests
+
+    func testCompileTemplateToSceneIR_ExtAnimIdApplied() throws {
+        // PR#4: animId should be added to ext from selected animation configuration
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Find mb_block-low node - should have animId = "anim-low"
+        let blockLowNode = sceneIR.nodes.first { $0.id == "mb_block-low" }
+        XCTAssertNotNil(blockLowNode)
+        XCTAssertEqual(blockLowNode?.ext?["animId"], "anim-low")
+
+        // Find mb_block-high node - should have animId = "anim-high"
+        let blockHighNode = sceneIR.nodes.first { $0.id == "mb_block-high" }
+        XCTAssertNotNil(blockHighNode)
+        XCTAssertEqual(blockHighNode?.ext?["animId"], "anim-high")
+    }
+
+    func testCompileTemplateToSceneIR_ExtContainsSlotAndAnimId() throws {
+        // PR#4: ext should contain both slotX/Y/W/H and animId
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Find mb_block-low node (slotRect: x=100, y=100, w=200, h=200, animId: anim-low)
+        let blockLowNode = sceneIR.nodes.first { $0.id == "mb_block-low" }
+        XCTAssertNotNil(blockLowNode)
+
+        let ext = blockLowNode?.ext
+        XCTAssertNotNil(ext)
+
+        // Should have all 5 keys
+        XCTAssertEqual(ext?["slotX"], "100")
+        XCTAssertEqual(ext?["slotY"], "100")
+        XCTAssertEqual(ext?["slotW"], "200")
+        XCTAssertEqual(ext?["slotH"], "200")
+        XCTAssertEqual(ext?["animId"], "anim-low")
+    }
 }

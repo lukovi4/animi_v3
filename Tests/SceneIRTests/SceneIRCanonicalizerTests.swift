@@ -145,12 +145,13 @@ final class SceneIRCanonicalizerTests: XCTestCase {
         )
 
         let fill = FillSpec(color: colorTrack, opacity: nil)
-        let path = PathValue(
+        let pathValue = PathValue(
             c: true,
             p: [[0, 0], [100, 0], [100, 100], [0, 100]],
             i: [[0, 0], [0, 0], [0, 0], [0, 0]],
             o: [[0, 0], [0, 0], [0, 0], [0, 0]]
         )
+        let path = TrackPath(t: "path", v: pathValue, k: nil)
         let shapePayload = ShapePayload(path: path, fill: fill)
 
         let node = SceneIRNode(
@@ -179,6 +180,78 @@ final class SceneIRCanonicalizerTests: XCTestCase {
         }
 
         // Keyframes should be sorted by frame
+        XCTAssertEqual(keyframes[0].f, 0)
+        XCTAssertEqual(keyframes[1].f, 50)
+        XCTAssertEqual(keyframes[2].f, 100)
+    }
+
+    // MARK: - PR#4: TrackPath Keyframes Sorting Test
+
+    func testTrackPathKeyframesSortedByFrame() {
+        // Create path keyframes with unsorted frames
+        let pathValue1 = PathValue(
+            c: true,
+            p: [[0, 0], [100, 0], [100, 100], [0, 100]],
+            i: [[0, 0], [0, 0], [0, 0], [0, 0]],
+            o: [[0, 0], [0, 0], [0, 0], [0, 0]]
+        )
+        let pathValue2 = PathValue(
+            c: true,
+            p: [[10, 10], [110, 10], [110, 110], [10, 110]],
+            i: [[0, 0], [0, 0], [0, 0], [0, 0]],
+            o: [[0, 0], [0, 0], [0, 0], [0, 0]]
+        )
+        let pathValue3 = PathValue(
+            c: true,
+            p: [[20, 20], [120, 20], [120, 120], [20, 120]],
+            i: [[0, 0], [0, 0], [0, 0], [0, 0]],
+            o: [[0, 0], [0, 0], [0, 0], [0, 0]]
+        )
+
+        // Create TrackPath with unsorted keyframes
+        let pathTrack = TrackPath(
+            t: "path",
+            v: nil,
+            k: [
+                KeyframePath(f: 100, v: pathValue3),
+                KeyframePath(f: 0, v: pathValue1),
+                KeyframePath(f: 50, v: pathValue2)
+            ]
+        )
+
+        let fill = FillSpec(
+            color: TrackColor.constant([1, 0, 0, 1]),
+            opacity: nil
+        )
+        let shapePayload = ShapePayload(path: pathTrack, fill: fill)
+
+        let node = SceneIRNode(
+            id: "shape-path-test",
+            ty: .shape,
+            payload: .shape(shapePayload)
+        )
+
+        let sceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 1080, height: 1920, fps: 30, frameCount: 300),
+            nodes: [node],
+            renderOrder: ["shape-path-test"]
+        )
+
+        let canonicalized = SceneIRCanonicalizer.canonicalize(sceneIR)
+
+        // Get keyframes from shape payload
+        guard let payload = canonicalized.nodes[0].payload,
+              case .shape(let shapePayload) = payload,
+              let path = shapePayload.path,
+              let keyframes = path.k else {
+            XCTFail("Expected shape with path and keyframes")
+            return
+        }
+
+        // Keyframes should be sorted by frame
+        XCTAssertEqual(keyframes.count, 3)
         XCTAssertEqual(keyframes[0].f, 0)
         XCTAssertEqual(keyframes[1].f, 50)
         XCTAssertEqual(keyframes[2].f, 100)

@@ -20,7 +20,10 @@ public enum TemplateToSceneIRCompiler {
         // 1. Select scene
         let scene = try selectScene(from: template, sceneId: sceneId)
 
-        // 2. Build canvas
+        // 2. Build animation bindings map from selected config
+        let animBindings = try buildAnimationBindings(for: scene)
+
+        // 3. Build canvas
         let canvas = SceneIRCanvas(
             width: template.canvas.width,
             height: template.canvas.height,
@@ -28,10 +31,10 @@ public enum TemplateToSceneIRCompiler {
             frameCount: scene.durationFrames
         )
 
-        // 3. Build nodes
+        // 4. Build nodes
         var nodes: [SceneIRNode] = []
 
-        // 3.1 Root node
+        // 4.1 Root node
         let rootNode = SceneIRNode(
             id: "root",
             ty: .group,
@@ -46,16 +49,17 @@ public enum TemplateToSceneIRCompiler {
         )
         nodes.append(rootNode)
 
-        // 3.2 MediaBlock container nodes
+        // 4.2 MediaBlock container nodes
         for block in scene.mediaBlocks {
-            let mbNode = buildMediaBlockNode(block: block, frameCount: scene.durationFrames)
+            let animId = try getAnimationId(for: block.id, bindings: animBindings, scene: scene)
+            let mbNode = buildMediaBlockNode(block: block, animId: animId, frameCount: scene.durationFrames)
             nodes.append(mbNode)
         }
 
-        // 4. Build renderOrder (root first, then mb_* sorted by z asc, then by id)
+        // 5. Build renderOrder (root first, then mb_* sorted by z asc, then by id)
         let renderOrder = buildRenderOrder(mediaBlocks: scene.mediaBlocks)
 
-        // 5. Assemble SceneIR
+        // 6. Assemble SceneIR
         let sceneIR = SceneIR(
             version: 1,
             requires: ["core.v1"],
@@ -93,8 +97,42 @@ public enum TemplateToSceneIRCompiler {
         }
     }
 
+    /// Builds animation bindings map [blockId: animationId] from selected config.
+    private static func buildAnimationBindings(for scene: Scene) throws -> [String: String] {
+        // Find selected config
+        guard let config = scene.animationConfigurations.first(where: {
+            $0.id == scene.selectedAnimationConfiguration
+        }) else {
+            throw ImportError.compileFailed(
+                message: "selected animation configuration '\(scene.selectedAnimationConfiguration)' not found in scene '\(scene.sceneId)'"
+            )
+        }
+
+        // Build blockId -> animationId map
+        var bindings: [String: String] = [:]
+        for binding in config.blocks {
+            bindings[binding.blockId] = binding.animationId
+        }
+        return bindings
+    }
+
+    /// Gets animation ID for a block from bindings map.
+    private static func getAnimationId(
+        for blockId: String,
+        bindings: [String: String],
+        scene: Scene
+    ) throws -> String {
+        guard let animId = bindings[blockId] else {
+            throw ImportError.compileFailed(
+                message: "missing animation binding for block '\(blockId)' in selected config '\(scene.selectedAnimationConfiguration)'"
+            )
+        }
+        return animId
+    }
+
     private static func buildMediaBlockNode(
         block: MediaBlock,
+        animId: String,
         frameCount: Int
     ) -> SceneIRNode {
         let nodeId = "mb_\(block.id)"
@@ -112,12 +150,13 @@ public enum TemplateToSceneIRCompiler {
             o: TrackFloat.constant(1)
         )
 
-        // Build ext with slotRect values as separate keys
+        // Build ext with slotRect values and animId
         let ext: [String: String] = [
             "slotX": formatFloat(block.slotRect.x),
             "slotY": formatFloat(block.slotRect.y),
             "slotW": formatFloat(block.slotRect.w),
-            "slotH": formatFloat(block.slotRect.h)
+            "slotH": formatFloat(block.slotRect.h),
+            "animId": animId
         ]
 
         return SceneIRNode(
