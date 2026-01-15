@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "requires": ["core.v1"],
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "frameCount": 300
+  },
+  "nodes": [],
+  "renderOrder": []
+}

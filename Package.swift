@@ -46,7 +46,7 @@ let package = Package(
         // CLI tool
         .executableTarget(
             name: "tve-tool",
-            dependencies: ["CoreTypes", "Importer"],
+            dependencies: ["CoreTypes", "Importer", "SceneIR"],
             path: "Sources/tve-tool"
         ),
 
@@ -55,6 +55,13 @@ let package = Package(
             name: "TemplateSpecTests",
             dependencies: ["TemplateSpec", "CoreTypes"],
             path: "Tests/TemplateSpecTests",
+            resources: [.copy("Fixtures")]
+        ),
+
+        .testTarget(
+            name: "SceneIRTests",
+            dependencies: ["SceneIR", "CoreTypes"],
+            path: "Tests/SceneIRTests",
             resources: [.copy("Fixtures")]
         )
     ]

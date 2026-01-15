@@ -1,6 +1,7 @@
 import Foundation
 import CoreTypes
 import Importer
+import SceneIR
 
 /// CLI entry point for tve-tool.
 @main
@@ -25,6 +26,25 @@ struct TVETool {
             let path = args[2]
             validateTemplate(at: path)
 
+        case "validate-sceneir":
+            guard args.count >= 3 else {
+                printError("validate-sceneir requires a path argument")
+                printUsage()
+                exit(1)
+            }
+            let path = args[2]
+            validateSceneIR(at: path)
+
+        case "canonicalize-sceneir":
+            guard args.count >= 4 else {
+                printError("canonicalize-sceneir requires input and output path arguments")
+                printUsage()
+                exit(1)
+            }
+            let inputPath = args[2]
+            let outputPath = args[3]
+            canonicalizeSceneIR(input: inputPath, output: outputPath)
+
         case "help", "--help", "-h":
             printUsage()
             exit(0)
@@ -36,7 +56,7 @@ struct TVETool {
         }
     }
 
-    // MARK: - Commands
+    // MARK: - Template Commands
 
     static func validateTemplate(at path: String) {
         let url = URL(fileURLWithPath: path)
@@ -64,6 +84,92 @@ struct TVETool {
         }
     }
 
+    // MARK: - SceneIR Commands
+
+    static func validateSceneIR(at path: String) {
+        let url = URL(fileURLWithPath: path)
+
+        // Read file
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            printError("TEMPLATE_INVALID: failed to read file: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Parse SceneIR
+        let sceneIR: SceneIR
+        do {
+            let decoder = JSONDecoder()
+            sceneIR = try decoder.decode(SceneIR.self, from: data)
+        } catch {
+            printError("TEMPLATE_INVALID: failed to parse sceneir: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Validate
+        let result = SceneIRValidator.validate(sceneIR)
+        switch result {
+        case .success:
+            print("OK")
+            exit(0)
+        case .failure(let error):
+            printError("\(error.category): \(error.message)")
+            exit(1)
+        }
+    }
+
+    static func canonicalizeSceneIR(input inputPath: String, output outputPath: String) {
+        let inputURL = URL(fileURLWithPath: inputPath)
+        let outputURL = URL(fileURLWithPath: outputPath)
+
+        // Read file
+        let data: Data
+        do {
+            data = try Data(contentsOf: inputURL)
+        } catch {
+            printError("TEMPLATE_INVALID: failed to read file: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Parse SceneIR
+        let sceneIR: SceneIR
+        do {
+            let decoder = JSONDecoder()
+            sceneIR = try decoder.decode(SceneIR.self, from: data)
+        } catch {
+            printError("TEMPLATE_INVALID: failed to parse sceneir: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Validate first
+        let validationResult = SceneIRValidator.validate(sceneIR)
+        switch validationResult {
+        case .success:
+            break
+        case .failure(let error):
+            printError("\(error.category): \(error.message)")
+            exit(1)
+        }
+
+        // Canonicalize
+        let canonicalized = SceneIRCanonicalizer.canonicalize(sceneIR)
+
+        // Write output
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let outputData = try encoder.encode(canonicalized)
+            try outputData.write(to: outputURL)
+            print("OK")
+            exit(0)
+        } catch {
+            printError("TEMPLATE_INVALID: failed to write output: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     // MARK: - Helpers
 
     static func printUsage() {
@@ -71,11 +177,15 @@ struct TVETool {
         Usage: tve-tool <command> [arguments]
 
         Commands:
-          validate-template <path>   Validate a template.json file
-          help                       Show this help message
+          validate-template <path>              Validate a template.json file
+          validate-sceneir <path>               Validate a sceneir.json file
+          canonicalize-sceneir <in> <out>       Canonicalize a sceneir.json file
+          help                                  Show this help message
 
         Examples:
           tve-tool validate-template /path/to/template.json
+          tve-tool validate-sceneir /path/to/sceneir.json
+          tve-tool canonicalize-sceneir input.json output.json
         """)
     }
 
