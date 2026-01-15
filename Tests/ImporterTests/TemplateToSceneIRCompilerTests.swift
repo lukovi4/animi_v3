@@ -195,4 +195,44 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
         XCTAssertEqual(ext?["slotH"], "200")
         XCTAssertEqual(ext?["animId"], "anim-low")
     }
+
+    // MARK: - PR#6: Binding Error Tests
+
+    func testCompileTemplateToSceneIR_SelectedConfigMissing_ReturnsBindingInvalid() throws {
+        // PR#6: missing selected config should return BINDING_INVALID
+        let data = try loadFixture("template_missing_selected_config")
+
+        do {
+            _ = try TemplateImporter.compileSceneIR(from: data)
+            XCTFail("Expected error for missing selected config")
+        } catch let error as ImportError {
+            XCTAssertEqual(error.category, "BINDING_INVALID")
+            // Message should contain info about the missing config
+            XCTAssertTrue(
+                error.message.contains("does-not-exist") ||
+                error.message.contains("selected") ||
+                error.message.contains("configuration"),
+                "Error message should mention the missing config: \(error.message)"
+            )
+        }
+    }
+
+    func testCompileTemplateToSceneIR_MissingBinding_ReturnsBindingInvalid() throws {
+        // PR#6: missing binding for mediaBlock should return BINDING_INVALID
+        let data = try loadFixture("template_missing_binding")
+
+        do {
+            _ = try TemplateImporter.compileSceneIR(from: data)
+            XCTFail("Expected error for missing binding")
+        } catch let error as ImportError {
+            XCTAssertEqual(error.category, "BINDING_INVALID")
+            // Message should contain info about the missing binding
+            XCTAssertTrue(
+                error.message.contains("block-2") ||
+                error.message.contains("missing") ||
+                error.message.contains("binding"),
+                "Error message should mention the missing binding: \(error.message)"
+            )
+        }
+    }
 }

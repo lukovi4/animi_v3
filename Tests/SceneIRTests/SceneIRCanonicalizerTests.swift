@@ -66,6 +66,35 @@ final class SceneIRCanonicalizerTests: XCTestCase {
         XCTAssertEqual(canonicalized.renderOrder, originalRenderOrder)
     }
 
+    func testRenderOrderPreservedEvenIfUnsortedOrRandom() {
+        // PR#6: canonicalizer must NOT change non-empty renderOrder, even if "unsorted"
+        // This guarantees canonicalizer doesn't "improve" semantics
+
+        // Create nodes: a, b, c
+        let nodeA = SceneIRNode(id: "a", ty: .null)
+        let nodeB = SceneIRNode(id: "b", ty: .null)
+        let nodeC = SceneIRNode(id: "c", ty: .null)
+
+        // renderOrder is deliberately "random": c, a, b (not matching sorted node ids)
+        let sceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 1080, height: 1920, fps: 30, frameCount: 300),
+            nodes: [nodeA, nodeB, nodeC],
+            renderOrder: ["c", "a", "b"]
+        )
+
+        let canonicalized = SceneIRCanonicalizer.canonicalize(sceneIR)
+
+        // renderOrder must NOT change - preserved exactly as provided
+        XCTAssertEqual(canonicalized.renderOrder, ["c", "a", "b"])
+
+        // But nodes should be sorted by id
+        XCTAssertEqual(canonicalized.nodes[0].id, "a")
+        XCTAssertEqual(canonicalized.nodes[1].id, "b")
+        XCTAssertEqual(canonicalized.nodes[2].id, "c")
+    }
+
     // MARK: - Determinism Tests
 
     func testCanonicalizationIsDeterministic() throws {

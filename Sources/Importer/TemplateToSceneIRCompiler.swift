@@ -103,8 +103,8 @@ public enum TemplateToSceneIRCompiler {
         guard let config = scene.animationConfigurations.first(where: {
             $0.id == scene.selectedAnimationConfiguration
         }) else {
-            throw ImportError.compileFailed(
-                message: "selected animation configuration '\(scene.selectedAnimationConfiguration)' not found in scene '\(scene.sceneId)'"
+            throw ImportError.bindingInvalid(
+                message: "binding: selected animation configuration '\(scene.selectedAnimationConfiguration)' not found in scene '\(scene.sceneId)'"
             )
         }
 
@@ -123,8 +123,8 @@ public enum TemplateToSceneIRCompiler {
         scene: Scene
     ) throws -> String {
         guard let animId = bindings[blockId] else {
-            throw ImportError.compileFailed(
-                message: "missing animation binding for block '\(blockId)' in selected config '\(scene.selectedAnimationConfiguration)'"
+            throw ImportError.bindingInvalid(
+                message: "binding: missing animation binding for block '\(blockId)' in selected config '\(scene.selectedAnimationConfiguration)'"
             )
         }
         return animId
