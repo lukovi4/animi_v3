@@ -63,6 +63,13 @@ let package = Package(
             dependencies: ["SceneIR", "CoreTypes"],
             path: "Tests/SceneIRTests",
             resources: [.copy("Fixtures")]
+        ),
+
+        .testTarget(
+            name: "ImporterTests",
+            dependencies: ["Importer", "SceneIR", "TemplateSpec", "CoreTypes"],
+            path: "Tests/ImporterTests",
+            resources: [.copy("Fixtures")]
         )
     ]
 )

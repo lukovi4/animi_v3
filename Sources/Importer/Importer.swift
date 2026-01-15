@@ -53,4 +53,35 @@ public enum TemplateImporter {
 
         return template
     }
+
+    /// Compiles a template into SceneIR skeleton.
+    /// - Parameters:
+    ///   - templateData: Raw JSON data of template.json.
+    ///   - sceneId: Scene ID to compile. If nil, uses first scene.
+    /// - Returns: Valid SceneIR.
+    /// - Throws: ImportError on validation or compilation failure.
+    public static func compileSceneIR(
+        from templateData: Data,
+        sceneId: String? = nil
+    ) throws -> SceneIR {
+        // 1. Import and validate template
+        let template = try importTemplate(from: templateData)
+
+        // 2. Compile to SceneIR skeleton
+        let sceneIR = try TemplateToSceneIRCompiler.compile(
+            template: template,
+            sceneId: sceneId
+        )
+
+        // 3. Validate resulting SceneIR
+        let validationResult = SceneIRValidator.validate(sceneIR)
+        switch validationResult {
+        case .success:
+            break
+        case .failure(let error):
+            throw error
+        }
+
+        return sceneIR
+    }
 }
