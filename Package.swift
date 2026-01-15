@@ -43,10 +43,17 @@ let package = Package(
             path: "Sources/Importer"
         ),
 
+        // CLI tool internal module (SPM limitation: cannot test executable with @main directly)
+        .target(
+            name: "TVEToolCore",
+            dependencies: ["CoreTypes"],
+            path: "Sources/TVEToolCore"
+        ),
+
         // CLI tool
         .executableTarget(
             name: "tve-tool",
-            dependencies: ["CoreTypes", "Importer", "SceneIR"],
+            dependencies: ["CoreTypes", "Importer", "SceneIR", "TVEToolCore"],
             path: "Sources/tve-tool"
         ),
 
@@ -70,6 +77,12 @@ let package = Package(
             dependencies: ["Importer", "SceneIR", "TemplateSpec", "CoreTypes"],
             path: "Tests/ImporterTests",
             resources: [.copy("Fixtures")]
+        ),
+
+        .testTarget(
+            name: "TVEToolTests",
+            dependencies: ["TVEToolCore", "CoreTypes"],
+            path: "Tests/TVEToolTests"
         )
     ]
 )

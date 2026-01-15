@@ -2,6 +2,7 @@ import Foundation
 import CoreTypes
 import Importer
 import SceneIR
+import TVEToolCore
 
 /// CLI entry point for tve-tool.
 @main
@@ -53,8 +54,16 @@ struct TVETool {
             }
             let inputPath = args[2]
             let outputPath = args[3]
-            let options = parseCompileOptions(Array(args.dropFirst(4)))
-            compileTemplate(input: inputPath, output: outputPath, options: options)
+            do {
+                let options = try CLIParser.parseCompileOptions(Array(args.dropFirst(4)))
+                compileTemplate(input: inputPath, output: outputPath, options: options)
+            } catch let error as ImportError {
+                printError("\(error.category): \(error.message)")
+                exit(1)
+            } catch {
+                printError("TEMPLATE_INVALID: \(error.localizedDescription)")
+                exit(1)
+            }
 
         case "help", "--help", "-h":
             printUsage()
@@ -133,51 +142,8 @@ struct TVETool {
 
     // MARK: - Compile Commands
 
-    struct CompileOptions {
-        var sceneId: String?
-        var mode: String?
-    }
-
-    static func parseCompileOptions(_ args: [String]) -> CompileOptions {
-        var options = CompileOptions()
-        var i = 0
-        while i < args.count {
-            switch args[i] {
-            case "--scene":
-                if i + 1 < args.count {
-                    options.sceneId = args[i + 1]
-                    i += 2
-                } else {
-                    i += 1
-                }
-            case "--mode":
-                if i + 1 < args.count {
-                    options.mode = args[i + 1]
-                    i += 2
-                } else {
-                    i += 1
-                }
-            default:
-                i += 1
-            }
-        }
-        return options
-    }
-
     static func compileTemplate(input inputPath: String, output outputPath: String, options: CompileOptions) {
-        // Validate mode option
-        if let mode = options.mode {
-            switch mode {
-            case "selected":
-                break // OK, default behavior
-            case "full":
-                printError("TEMPLATE_INVALID: mode 'full' not supported in PR#3")
-                exit(1)
-            default:
-                printError("TEMPLATE_INVALID: unknown mode '\(mode)'")
-                exit(1)
-            }
-        }
+        // Note: mode validation is now done in CLIParser.parseCompileOptions
 
         let inputURL = URL(fileURLWithPath: inputPath)
         let outputURL = URL(fileURLWithPath: outputPath)

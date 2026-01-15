@@ -461,47 +461,6 @@ public struct FillSpec: Codable, Equatable {
     }
 }
 
-// MARK: - Masks
-
-/// Mask in mask stack.
-public struct Mask: Codable, Equatable {
-    public let op: MaskOperation
-    public let path: TrackPath
-    public let inv: Bool?
-
-    public init(op: MaskOperation, path: TrackPath, inv: Bool? = nil) {
-        self.op = op
-        self.path = path
-        self.inv = inv
-    }
-}
-
-/// Mask operation type.
-public enum MaskOperation: String, Codable, Equatable {
-    case add
-    case subtract
-    case intersect
-}
-
-// MARK: - Track Matte
-
-/// Track matte specification.
-public struct TrackMatte: Codable, Equatable {
-    public let mode: MatteMode
-    public let ref: String
-
-    public init(mode: MatteMode, ref: String) {
-        self.mode = mode
-        self.ref = ref
-    }
-}
-
-/// Matte mode.
-public enum MatteMode: String, Codable, Equatable {
-    case alpha
-    case inverted
-}
-
 // MARK: - Resources
 
 /// SceneIR resources container.
