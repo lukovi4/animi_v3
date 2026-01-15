@@ -235,4 +235,134 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
             )
         }
     }
+
+    // MARK: - PR#7: Image Node Tests
+
+    func testCompileTemplateToSceneIR_CreatesImageNodesForBlocks() throws {
+        // PR#7: Each mediaBlock should have a corresponding img_* node
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Check img_block-high exists with correct parent
+        let imgHigh = sceneIR.nodes.first { $0.id == "img_block-high" }
+        XCTAssertNotNil(imgHigh, "img_block-high node should exist")
+        XCTAssertEqual(imgHigh?.ty, .image)
+        XCTAssertEqual(imgHigh?.parent, "mb_block-high")
+
+        // Check img_block-low exists with correct parent
+        let imgLow = sceneIR.nodes.first { $0.id == "img_block-low" }
+        XCTAssertNotNil(imgLow, "img_block-low node should exist")
+        XCTAssertEqual(imgLow?.ty, .image)
+        XCTAssertEqual(imgLow?.parent, "mb_block-low")
+
+        // Check image payload res matches resource key
+        if case .image(let payload) = imgHigh?.payload {
+            XCTAssertEqual(payload.res, "img_block-high")
+        } else {
+            XCTFail("img_block-high should have image payload")
+        }
+
+        if case .image(let payload) = imgLow?.payload {
+            XCTAssertEqual(payload.res, "img_block-low")
+        } else {
+            XCTFail("img_block-low should have image payload")
+        }
+    }
+
+    func testCompileTemplateToSceneIR_ImageResourcesPresent() throws {
+        // PR#7: resources.images should contain entry for each block
+        // PR#8: placeholder is now fixed 1000x1000
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Check resources.images exists
+        XCTAssertNotNil(sceneIR.resources)
+        XCTAssertNotNil(sceneIR.resources?.images)
+
+        let images = sceneIR.resources?.images
+
+        // Check img_block-high resource
+        let imgHighRes = images?["img_block-high"]
+        XCTAssertNotNil(imgHighRes, "img_block-high resource should exist")
+        XCTAssertEqual(imgHighRes?.w, 1000) // PR#8: fixed placeholder size
+        XCTAssertEqual(imgHighRes?.h, 1000) // PR#8: fixed placeholder size
+        XCTAssertEqual(imgHighRes?.uri, "bundle://placeholder.png")
+        XCTAssertEqual(imgHighRes?.cs, "srgb")
+        XCTAssertEqual(imgHighRes?.alpha, "straight")
+
+        // Check img_block-low resource
+        let imgLowRes = images?["img_block-low"]
+        XCTAssertNotNil(imgLowRes, "img_block-low resource should exist")
+        XCTAssertEqual(imgLowRes?.w, 1000) // PR#8: fixed placeholder size
+        XCTAssertEqual(imgLowRes?.h, 1000) // PR#8: fixed placeholder size
+    }
+
+    func testCompiledSceneIR_PassesValidator() throws {
+        // PR#7: Compiled SceneIR should pass SceneIRValidator
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Validate the compiled SceneIR
+        let result = SceneIRValidator.validate(sceneIR)
+        switch result {
+        case .success:
+            break // Expected
+        case .failure(let error):
+            XCTFail("Compiled SceneIR should pass validation: \(error.category): \(error.message)")
+        }
+    }
+
+    // MARK: - PR#8: Fit Scale Tests
+
+    func testImageScaleContain_ComputedCorrectly() throws {
+        // PR#8: contain scale = min(slotW/imgW, slotH/imgH)
+        // slot 200x100, placeholder 1000x1000
+        // scale = min(200/1000, 100/1000) = min(0.2, 0.1) = 0.1
+        let data = try loadFixture("template_fit_contain")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let scale = imgNode?.tr?.s?.v
+        XCTAssertNotNil(scale)
+        XCTAssertEqual(Double(scale?[0] ?? 0), 0.1, accuracy: 0.0001)
+        XCTAssertEqual(Double(scale?[1] ?? 0), 0.1, accuracy: 0.0001)
+    }
+
+    func testImageScaleCover_ComputedCorrectly() throws {
+        // PR#8: cover scale = max(slotW/imgW, slotH/imgH)
+        // slot 200x100, placeholder 1000x1000
+        // scale = max(200/1000, 100/1000) = max(0.2, 0.1) = 0.2
+        let data = try loadFixture("template_fit_cover")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let scale = imgNode?.tr?.s?.v
+        XCTAssertNotNil(scale)
+        XCTAssertEqual(Double(scale?[0] ?? 0), 0.2, accuracy: 0.0001)
+        XCTAssertEqual(Double(scale?[1] ?? 0), 0.2, accuracy: 0.0001)
+    }
+
+    func testImageExtContainsSlotWH() throws {
+        // PR#8: img_* node ext should contain slotW and slotH
+        let data = try loadFixture("template_fit_contain")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let ext = imgNode?.ext
+        XCTAssertNotNil(ext)
+        XCTAssertEqual(ext?["slotW"], "200")
+        XCTAssertEqual(ext?["slotH"], "100")
+    }
 }

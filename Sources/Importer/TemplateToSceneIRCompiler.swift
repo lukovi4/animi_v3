@@ -5,6 +5,7 @@ import SceneIR
 
 /// Compiler that transforms Template Scene into SceneIR skeleton.
 /// PR#3: Creates minimal valid SceneIR without Lottie or resources.
+/// PR#7: Adds image nodes and resources.images for each MediaBlock.
 public enum TemplateToSceneIRCompiler {
 
     /// Compiles a Template scene into SceneIR skeleton.
@@ -49,24 +50,40 @@ public enum TemplateToSceneIRCompiler {
         )
         nodes.append(rootNode)
 
-        // 4.2 MediaBlock container nodes
+        // 4.2 MediaBlock container nodes + image nodes
+        var imageResources: [String: ImageResource] = [:]
         for block in scene.mediaBlocks {
             let animId = try getAnimationId(for: block.id, bindings: animBindings, scene: scene)
             let mbNode = buildMediaBlockNode(block: block, animId: animId, frameCount: scene.durationFrames)
             nodes.append(mbNode)
+
+            // PR#7: Add image node as child of mb_* node
+            let imgNode = buildImageNode(block: block, frameCount: scene.durationFrames)
+            nodes.append(imgNode)
+
+            // PR#7: Add image resource
+            let imgResource = buildImageResource(block: block)
+            imageResources["img_\(block.id)"] = imgResource
         }
 
         // 5. Build renderOrder (root first, then mb_* sorted by z asc, then by id)
+        // Note: img_* nodes are NOT in renderOrder - they render as children of mb_*
         let renderOrder = buildRenderOrder(mediaBlocks: scene.mediaBlocks)
 
-        // 6. Assemble SceneIR
+        // 6. Build resources
+        let resources = SceneIRResources(
+            images: imageResources.isEmpty ? nil : imageResources,
+            precomps: nil
+        )
+
+        // 7. Assemble SceneIR
         let sceneIR = SceneIR(
             version: 1,
             requires: ["core.v1"],
             canvas: canvas,
             nodes: nodes,
             renderOrder: renderOrder,
-            resources: nil
+            resources: resources
         )
 
         return sceneIR
@@ -170,6 +187,71 @@ public enum TemplateToSceneIRCompiler {
             start: nil,
             payload: nil,
             ext: ext
+        )
+    }
+
+    /// PR#8: Builds image node as child of mb_* container with fit-based scale.
+    private static func buildImageNode(
+        block: MediaBlock,
+        frameCount: Int
+    ) -> SceneIRNode {
+        let nodeId = "img_\(block.id)"
+        let parentId = "mb_\(block.id)"
+        let resourceId = "img_\(block.id)"
+
+        // PR#8: Calculate scale based on content.fit
+        // Placeholder is 1000x1000, slot dimensions from slotRect
+        let imgW: Float = 1000
+        let imgH: Float = 1000
+        let slotW = block.slotRect.w
+        let slotH = block.slotRect.h
+
+        let scale: Float
+        switch block.content.fit {
+        case .contain:
+            scale = min(slotW / imgW, slotH / imgH)
+        case .cover:
+            scale = max(slotW / imgW, slotH / imgH)
+        }
+
+        // Transform: local to parent mb_*, position at origin, fit-based scale
+        let transform = NodeTransform(
+            p: TrackVec2.constant([0, 0]),
+            r: TrackFloat.constant(0),
+            s: TrackVec2.constant([scale, scale]),
+            a: nil,
+            o: TrackFloat.constant(1)
+        )
+
+        // PR#8: ext with slotW/slotH for debugging
+        let ext: [String: String] = [
+            "slotW": formatFloat(slotW),
+            "slotH": formatFloat(slotH)
+        ]
+
+        return SceneIRNode(
+            id: nodeId,
+            ty: .image,
+            parent: parentId,
+            name: nil,
+            tr: transform,
+            in: 0,
+            out: frameCount,
+            start: nil,
+            payload: .image(ImagePayload(res: resourceId)),
+            ext: ext
+        )
+    }
+
+    /// PR#8: Builds image resource for a MediaBlock.
+    /// Fixed 1000x1000 placeholder size to make fit scaling visible.
+    private static func buildImageResource(block: MediaBlock) -> ImageResource {
+        return ImageResource(
+            w: 1000,
+            h: 1000,
+            uri: "bundle://placeholder.png",
+            cs: "srgb",
+            alpha: "straight"
         )
     }
 
