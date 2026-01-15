@@ -1,0 +1,61 @@
+// swift-tools-version: 5.9
+
+import PackageDescription
+
+let package = Package(
+    name: "TVEEngine",
+    platforms: [
+        .iOS(.v16),
+        .macOS(.v13)
+    ],
+    products: [
+        .library(name: "CoreTypes", targets: ["CoreTypes"]),
+        .library(name: "TemplateSpec", targets: ["TemplateSpec"]),
+        .library(name: "SceneIR", targets: ["SceneIR"]),
+        .library(name: "Importer", targets: ["Importer"]),
+        .executable(name: "tve-tool", targets: ["tve-tool"])
+    ],
+    targets: [
+        // Core Types - shared types, errors, float32 policy
+        .target(
+            name: "CoreTypes",
+            path: "Sources/CoreTypes"
+        ),
+
+        // Template Spec - template.json model + validation
+        .target(
+            name: "TemplateSpec",
+            dependencies: ["CoreTypes"],
+            path: "Sources/TemplateSpec"
+        ),
+
+        // SceneIR - scene IR model (stub for PR#1)
+        .target(
+            name: "SceneIR",
+            dependencies: ["CoreTypes"],
+            path: "Sources/SceneIR"
+        ),
+
+        // Importer - import pipeline (stub for PR#1)
+        .target(
+            name: "Importer",
+            dependencies: ["CoreTypes", "TemplateSpec", "SceneIR"],
+            path: "Sources/Importer"
+        ),
+
+        // CLI tool
+        .executableTarget(
+            name: "tve-tool",
+            dependencies: ["CoreTypes", "Importer"],
+            path: "Sources/tve-tool"
+        ),
+
+        // Tests
+        .testTarget(
+            name: "TemplateSpecTests",
+            dependencies: ["TemplateSpec", "CoreTypes"],
+            path: "Tests/TemplateSpecTests",
+            resources: [.copy("Fixtures")]
+        )
+    ]
+)

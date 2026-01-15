@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "2.0",
+  "templateId": "test-wrong-schema",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-1",
+      "durationFrames": 300,
+      "background": {
+        "id": "bg",
+        "z": 0,
+        "default": {
+          "type": "color",
+          "color": [1, 1, 1, 1]
+        },
+        "content": {
+          "allowed": ["color"],
+          "fit": "cover"
+        }
+      },
+      "mediaBlocks": [],
+      "animationConfigurations": [
+        {
+          "id": "default",
+          "blocks": []
+        }
+      ],
+      "selectedAnimationConfiguration": "default",
+      "resources": {
+        "animations": {}
+      }
+    }
+  ]
+}

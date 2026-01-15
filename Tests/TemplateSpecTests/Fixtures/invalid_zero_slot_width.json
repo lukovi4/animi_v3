@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "test-zero-slot-width",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-1",
+      "durationFrames": 300,
+      "background": {
+        "id": "bg",
+        "z": 0,
+        "default": {
+          "type": "color",
+          "color": [1, 1, 1, 1]
+        },
+        "content": {
+          "allowed": ["color"],
+          "fit": "cover"
+        }
+      },
+      "mediaBlocks": [
+        {
+          "id": "m1",
+          "z": 10,
+          "slotRect": { "x": 0, "y": 0, "w": 0, "h": 100 },
+          "content": { "allowed": ["photo"], "fit": "cover" }
+        }
+      ],
+      "animationConfigurations": [
+        {
+          "id": "default",
+          "blocks": [
+            { "blockId": "m1", "animationId": "anim-1" }
+          ]
+        }
+      ],
+      "selectedAnimationConfiguration": "default",
+      "resources": {
+        "animations": {
+          "anim-1": "anim-1.json"
+        }
+      }
+    }
+  ]
+}
