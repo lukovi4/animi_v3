@@ -97,7 +97,7 @@ let package = Package(
             name: "LottieImportTests",
             dependencies: ["LottieImport", "SceneIR", "CoreTypes"],
             path: "Tests/LottieImportTests",
-            resources: [.copy("Fixtures")]
+            resources: [.copy("Fixtures"), .copy("RealInputs")]
         )
     ]
 )

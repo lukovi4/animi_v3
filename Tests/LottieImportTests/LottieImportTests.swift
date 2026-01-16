@@ -474,4 +474,78 @@ final class LottieImportTests: XCTestCase {
         XCTAssertEqual(error.category, "RESOURCE_INVALID")
         XCTAssertTrue(error.message.contains("dimensions") || error.message.contains("invalid"))
     }
+
+    // MARK: - PR#11: Vec3 → Vec2 Normalization Tests
+
+    /// T1: Position vec3 [10,20,30] should normalize to vec2 [10,20]
+    func testCompileLottie_Vec3Position_NormalizesToVec2() throws {
+        let animation = try loadLottie("lottie_vec3_position")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        guard let position = node?.tr?.p?.v else {
+            XCTFail("Position should exist")
+            return
+        }
+
+        XCTAssertEqual(position.count, 2, "Position should be vec2")
+        XCTAssertEqual(position[0], 10, accuracy: 0.001, "X should be 10")
+        XCTAssertEqual(position[1], 20, accuracy: 0.001, "Y should be 20 (Z dropped)")
+    }
+
+    /// T2: Scale vec3 [120,120,120] should normalize to vec2 [1.2,1.2] (with percent conversion)
+    func testCompileLottie_Vec3Scale_NormalizesToVec2WithPercentConversion() throws {
+        let animation = try loadLottie("lottie_vec3_scale")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        guard let scale = node?.tr?.s?.v else {
+            XCTFail("Scale should exist")
+            return
+        }
+
+        XCTAssertEqual(scale.count, 2, "Scale should be vec2")
+        XCTAssertEqual(scale[0], 1.2, accuracy: 0.001, "Scale X should be 1.2 (120/100)")
+        XCTAssertEqual(scale[1], 1.2, accuracy: 0.001, "Scale Y should be 1.2 (Z dropped, 120/100)")
+    }
+
+    /// T3: Animated position keyframe vec3 [1,2,3] should normalize to vec2 [1,2]
+    func testCompileLottie_Vec3Keyframe_NormalizesToVec2() throws {
+        let animation = try loadLottie("lottie_vec3_keyframe")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        guard let keyframes = node?.tr?.p?.k else {
+            XCTFail("Position keyframes should exist")
+            return
+        }
+
+        XCTAssertGreaterThanOrEqual(keyframes.count, 1, "Should have at least one keyframe")
+
+        let firstKeyframe = keyframes[0]
+        XCTAssertEqual(firstKeyframe.v.count, 2, "Keyframe value should be vec2")
+        XCTAssertEqual(firstKeyframe.v[0], 1, accuracy: 0.001, "Keyframe X should be 1")
+        XCTAssertEqual(firstKeyframe.v[1], 2, accuracy: 0.001, "Keyframe Y should be 2 (Z dropped)")
+    }
 }

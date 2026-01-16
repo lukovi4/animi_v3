@@ -1,0 +1,14 @@
+{
+    "inputs": [
+        {
+            "file": "minimal_pass.json",
+            "expect": "PASS",
+            "note": "Minimal valid Lottie with single image layer"
+        },
+        {
+            "file": "real_4.json",
+            "expect": "FAIL",
+            "note": "Layer l_2 has out=330 exceeding frameCount=300 (SceneIR validation)"
+        }
+    ]
+}

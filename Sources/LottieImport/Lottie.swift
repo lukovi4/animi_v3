@@ -3,6 +3,63 @@ import Foundation
 // MARK: - Lottie Model
 // Based on Lottie Import Specification v1.0
 
+// MARK: - JSONValue (decode-compat for arbitrary JSON)
+
+/// Minimal JSON value type for decode-compat fields like `props`.
+/// PR#12: Used only for decoding, not for compiler/validator logic.
+public enum JSONValue: Equatable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+}
+
+extension JSONValue: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let bool = try? container.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let number = try? container.decode(Double.self) {
+            self = .number(number)
+        } else if let string = try? container.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? container.decode([JSONValue].self) {
+            self = .array(array)
+        } else if let object = try? container.decode([String: JSONValue].self) {
+            self = .object(object)
+        } else {
+            throw DecodingError.typeMismatch(
+                JSONValue.self,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Cannot decode JSONValue")
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case .bool(let value):
+            try container.encode(value)
+        case .number(let value):
+            try container.encode(value)
+        case .string(let value):
+            try container.encode(value)
+        case .array(let value):
+            try container.encode(value)
+        case .object(let value):
+            try container.encode(value)
+        }
+    }
+}
+
+// MARK: - LottieAnimation
+
 /// Lottie animation composition (root).
 public struct LottieAnimation: Codable, Equatable {
     /// Animation version string (e.g. "5.7.4").
@@ -26,6 +83,12 @@ public struct LottieAnimation: Codable, Equatable {
     /// Markers (FORBIDDEN per spec).
     public let markers: [LottieMarker]?
 
+    // MARK: Decode-compat fields (PR#12)
+    /// 3D flag (decode-compat, ignored).
+    public let ddd: Int?
+    /// Props object (decode-compat, ignored).
+    public let props: [String: JSONValue]?
+
     public init(
         v: String? = nil,
         fr: Float,
@@ -36,7 +99,9 @@ public struct LottieAnimation: Codable, Equatable {
         nm: String? = nil,
         layers: [LottieLayer] = [],
         assets: [LottieAsset]? = nil,
-        markers: [LottieMarker]? = nil
+        markers: [LottieMarker]? = nil,
+        ddd: Int? = nil,
+        props: [String: JSONValue]? = nil
     ) {
         self.v = v
         self.fr = fr
@@ -48,6 +113,8 @@ public struct LottieAnimation: Codable, Equatable {
         self.layers = layers
         self.assets = assets
         self.markers = markers
+        self.ddd = ddd
+        self.props = props
     }
 }
 
@@ -105,6 +172,24 @@ public struct LottieLayer: Equatable {
     public let sr: Float?
     /// Auto-orient (for transform).
     public let ao: Int?
+    /// Has mask flag.
+    public let hasMask: Bool?
+
+    // MARK: Decode-compat fields (PR#12)
+    /// 3D layer flag (decode-compat, ignored).
+    public let ddd: Int?
+    /// CSS class (decode-compat, ignored).
+    public let cl: String?
+    /// Precomp width (decode-compat, ignored in layer context).
+    public let layerWidth: Int?
+    /// Precomp height (decode-compat, ignored in layer context).
+    public let layerHeight: Int?
+    /// Track matte definition flag (decode-compat, ignored).
+    public let td: Int?
+    /// Collapse transform (decode-compat, ignored).
+    public let ct: Int?
+    /// Track matte parent (decode-compat, ignored).
+    public let tp: Int?
 
     public init(
         ty: LottieLayerType,
@@ -121,7 +206,15 @@ public struct LottieLayer: Equatable {
         masksProperties: [LottieMask]? = nil,
         shapes: [LottieShapeItem]? = nil,
         sr: Float? = nil,
-        ao: Int? = nil
+        ao: Int? = nil,
+        hasMask: Bool? = nil,
+        ddd: Int? = nil,
+        cl: String? = nil,
+        layerWidth: Int? = nil,
+        layerHeight: Int? = nil,
+        td: Int? = nil,
+        ct: Int? = nil,
+        tp: Int? = nil
     ) {
         self.ty = ty
         self.ind = ind
@@ -138,6 +231,14 @@ public struct LottieLayer: Equatable {
         self.shapes = shapes
         self.sr = sr
         self.ao = ao
+        self.hasMask = hasMask
+        self.ddd = ddd
+        self.cl = cl
+        self.layerWidth = layerWidth
+        self.layerHeight = layerHeight
+        self.td = td
+        self.ct = ct
+        self.tp = tp
     }
 }
 
@@ -146,7 +247,12 @@ public struct LottieLayer: Equatable {
 extension LottieLayer: Codable {
     private enum CodingKeys: String, CodingKey {
         case ty, ind, nm, ip, op, st, parent, ks, refId, bm, tt
-        case masksProperties, shapes, sr, ao
+        case masksProperties, shapes, sr, ao, hasMask
+        // PR#12 decode-compat fields
+        case ddd, cl
+        case layerWidth = "w"
+        case layerHeight = "h"
+        case td, ct, tp
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +272,15 @@ extension LottieLayer: Codable {
         shapes = try container.decodeIfPresent([LottieShapeItem].self, forKey: .shapes)
         sr = try container.decodeIfPresent(Float.self, forKey: .sr)
         ao = try container.decodeIfPresent(Int.self, forKey: .ao)
+        hasMask = try container.decodeIfPresent(Bool.self, forKey: .hasMask)
+        // PR#12 decode-compat fields
+        ddd = try container.decodeIfPresent(Int.self, forKey: .ddd)
+        cl = try container.decodeIfPresent(String.self, forKey: .cl)
+        layerWidth = try container.decodeIfPresent(Int.self, forKey: .layerWidth)
+        layerHeight = try container.decodeIfPresent(Int.self, forKey: .layerHeight)
+        td = try container.decodeIfPresent(Int.self, forKey: .td)
+        ct = try container.decodeIfPresent(Int.self, forKey: .ct)
+        tp = try container.decodeIfPresent(Int.self, forKey: .tp)
     }
 }
 
@@ -218,10 +333,18 @@ public struct LottieAnimatedProperty: Codable, Equatable {
     /// Expression (FORBIDDEN).
     public let x: String?
 
-    public init(a: Int? = nil, k: LottieValue? = nil, x: String? = nil) {
+    // MARK: Decode-compat fields (PR#12)
+    /// Property index (decode-compat, ignored).
+    public let ix: Int?
+    /// Separate dimensions link (decode-compat, ignored).
+    public let l: Int?
+
+    public init(a: Int? = nil, k: LottieValue? = nil, x: String? = nil, ix: Int? = nil, l: Int? = nil) {
         self.a = a
         self.k = k
         self.x = x
+        self.ix = ix
+        self.l = l
     }
 
     /// Returns true if this property is animated (has keyframes).
@@ -385,13 +508,21 @@ public struct LottieKeyframe: Codable, Equatable {
     /// Out tangent (bezier).
     public let o: LottieBezierHandle?
 
+    // MARK: Decode-compat fields (PR#12)
+    /// Spatial tangent in (decode-compat, ignored).
+    public let ti: [Float]?
+    /// Spatial tangent out (decode-compat, ignored).
+    public let to: [Float]?
+
     public init(
         s: LottieKeyframeValue? = nil,
         e: LottieKeyframeValue? = nil,
         t: Float? = nil,
         h: Int? = nil,
         i: LottieBezierHandle? = nil,
-        o: LottieBezierHandle? = nil
+        o: LottieBezierHandle? = nil,
+        ti: [Float]? = nil,
+        to: [Float]? = nil
     ) {
         self.s = s
         self.e = e
@@ -399,6 +530,8 @@ public struct LottieKeyframe: Codable, Equatable {
         self.h = h
         self.i = i
         self.o = o
+        self.ti = ti
+        self.to = to
     }
 }
 
@@ -463,16 +596,26 @@ public struct LottieMask: Codable, Equatable {
     /// Opacity.
     public let o: LottieAnimatedProperty?
 
+    // MARK: Decode-compat fields (PR#12)
+    /// Mask name (decode-compat, ignored).
+    public let nm: String?
+    /// Mask expansion (decode-compat, ignored).
+    public let x: LottieAnimatedProperty?
+
     public init(
         mode: String? = nil,
         inv: Bool? = nil,
         pt: LottieAnimatedProperty? = nil,
-        o: LottieAnimatedProperty? = nil
+        o: LottieAnimatedProperty? = nil,
+        nm: String? = nil,
+        x: LottieAnimatedProperty? = nil
     ) {
         self.mode = mode
         self.inv = inv
         self.pt = pt
         self.o = o
+        self.nm = nm
+        self.x = x
     }
 }
 
@@ -499,6 +642,44 @@ public enum LottieShapeType: String, Codable, Equatable {
     case zigZag = "zz"
 }
 
+/// Shape property that can be either animated property or plain int (for fill rule).
+/// PR#12: Fill items have `r` as int (fill rule), transform items have `r` as animated property.
+public enum LottieShapePropertyOrInt: Equatable {
+    case property(LottieAnimatedProperty)
+    case int(Int)
+
+    public var asProperty: LottieAnimatedProperty? {
+        if case .property(let p) = self { return p }
+        return nil
+    }
+}
+
+extension LottieShapePropertyOrInt: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let intValue = try? container.decode(Int.self) {
+            self = .int(intValue)
+        } else if let prop = try? container.decode(LottieAnimatedProperty.self) {
+            self = .property(prop)
+        } else {
+            throw DecodingError.typeMismatch(
+                LottieShapePropertyOrInt.self,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected Int or LottieAnimatedProperty")
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .int(let value):
+            try container.encode(value)
+        case .property(let prop):
+            try container.encode(prop)
+        }
+    }
+}
+
 /// Lottie shape item (polymorphic).
 public struct LottieShapeItem: Equatable {
     /// Shape type.
@@ -515,12 +696,32 @@ public struct LottieShapeItem: Equatable {
     public let s: LottieAnimatedProperty?
     /// Position (for rect/ellipse).
     public let p: LottieAnimatedProperty?
-    /// Corner radius (for rect).
-    public let r: LottieAnimatedProperty?
+    /// Corner radius (for rect) OR fill rule (for fill) - polymorphic.
+    public let r: LottieShapePropertyOrInt?
     /// Fill color.
     public let c: LottieAnimatedProperty?
     /// Fill/stroke opacity.
     public let o: LottieAnimatedProperty?
+    /// Anchor point (for transform).
+    public let a: LottieAnimatedProperty?
+    /// Skew (for transform).
+    public let sk: LottieAnimatedProperty?
+    /// Skew axis (for transform).
+    public let sa: LottieAnimatedProperty?
+
+    // MARK: Decode-compat fields (PR#12)
+    /// Blend mode (decode-compat, ignored).
+    public let bm: Int?
+    /// Content index (decode-compat, ignored).
+    public let cix: Int?
+    /// Property index (decode-compat, ignored).
+    public let ix: Int?
+    /// Match name (decode-compat, ignored).
+    public let mn: String?
+    /// Number of properties (decode-compat, ignored).
+    public let np: Int?
+    /// Item index (decode-compat, ignored).
+    public let ind: Int?
 
     public init(
         ty: LottieShapeType,
@@ -530,9 +731,18 @@ public struct LottieShapeItem: Equatable {
         ks: LottieAnimatedProperty? = nil,
         s: LottieAnimatedProperty? = nil,
         p: LottieAnimatedProperty? = nil,
-        r: LottieAnimatedProperty? = nil,
+        r: LottieShapePropertyOrInt? = nil,
         c: LottieAnimatedProperty? = nil,
-        o: LottieAnimatedProperty? = nil
+        o: LottieAnimatedProperty? = nil,
+        a: LottieAnimatedProperty? = nil,
+        sk: LottieAnimatedProperty? = nil,
+        sa: LottieAnimatedProperty? = nil,
+        bm: Int? = nil,
+        cix: Int? = nil,
+        ix: Int? = nil,
+        mn: String? = nil,
+        np: Int? = nil,
+        ind: Int? = nil
     ) {
         self.ty = ty
         self.nm = nm
@@ -544,12 +754,23 @@ public struct LottieShapeItem: Equatable {
         self.r = r
         self.c = c
         self.o = o
+        self.a = a
+        self.sk = sk
+        self.sa = sa
+        self.bm = bm
+        self.cix = cix
+        self.ix = ix
+        self.mn = mn
+        self.np = np
+        self.ind = ind
     }
 }
 
 extension LottieShapeItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case ty, nm, hd, it, ks, s, p, r, c, o
+        case ty, nm, hd, it, ks, s, p, r, c, o, a, sk, sa
+        // PR#12 decode-compat
+        case bm, cix, ix, mn, np, ind
     }
 }
 
@@ -572,6 +793,12 @@ public struct LottieAsset: Equatable {
     /// Layers (for precomps).
     public let layers: [LottieLayer]?
 
+    // MARK: Decode-compat fields (PR#12)
+    /// Asset name (decode-compat, ignored).
+    public let nm: String?
+    /// Frame rate for precomp (decode-compat, ignored).
+    public let fr: Float?
+
     public init(
         id: String,
         w: Int? = nil,
@@ -579,7 +806,9 @@ public struct LottieAsset: Equatable {
         u: String? = nil,
         p: String? = nil,
         e: Int? = nil,
-        layers: [LottieLayer]? = nil
+        layers: [LottieLayer]? = nil,
+        nm: String? = nil,
+        fr: Float? = nil
     ) {
         self.id = id
         self.w = w
@@ -588,6 +817,8 @@ public struct LottieAsset: Equatable {
         self.p = p
         self.e = e
         self.layers = layers
+        self.nm = nm
+        self.fr = fr
     }
 
     /// Returns true if this is an image asset.
@@ -604,6 +835,8 @@ public struct LottieAsset: Equatable {
 extension LottieAsset: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, w, h, u, p, e, layers
+        // PR#12 decode-compat
+        case nm, fr
     }
 }
 

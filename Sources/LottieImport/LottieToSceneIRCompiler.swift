@@ -117,7 +117,13 @@ public enum LottieToSceneIRCompiler {
         let outFrame = Int(layer.op - animation.ip)
 
         // Build transform
-        let transform = buildTransform(layer.ks)
+        let transform: NodeTransform?
+        switch buildTransform(layer.ks) {
+        case .success(let t):
+            transform = t
+        case .failure(let error):
+            return .failure(error)
+        }
 
         // Build masks
         let masks: [Mask]?
@@ -162,91 +168,152 @@ public enum LottieToSceneIRCompiler {
 
     // MARK: - Transform
 
-    private static func buildTransform(_ lottieTransform: LottieTransform?) -> NodeTransform? {
-        guard let ks = lottieTransform else { return nil }
+    private static func buildTransform(_ lottieTransform: LottieTransform?) -> Result<NodeTransform?, ImportError> {
+        guard let ks = lottieTransform else { return .success(nil) }
 
-        let position = buildTrackVec2(ks.p)
-        let scale = buildScaleTrack(ks.s)
+        let position: TrackVec2?
+        switch buildTrackVec2(ks.p) {
+        case .success(let p): position = p
+        case .failure(let error): return .failure(error)
+        }
+
+        let scale: TrackVec2?
+        switch buildScaleTrack(ks.s) {
+        case .success(let s): scale = s
+        case .failure(let error): return .failure(error)
+        }
+
         let rotation = buildRotationTrack(ks.r)
-        let anchor = buildTrackVec2(ks.a)
+
+        let anchor: TrackVec2?
+        switch buildTrackVec2(ks.a) {
+        case .success(let a): anchor = a
+        case .failure(let error): return .failure(error)
+        }
+
         let opacity = buildOpacityTrack(ks.o)
 
         // Return nil if all components are nil
         if position == nil && scale == nil && rotation == nil && anchor == nil && opacity == nil {
-            return nil
+            return .success(nil)
         }
 
-        return NodeTransform(
+        return .success(NodeTransform(
             p: position,
             r: rotation,
             s: scale,
             a: anchor,
             o: opacity
-        )
+        ))
     }
 
-    private static func buildTrackVec2(_ property: LottieAnimatedProperty?) -> TrackVec2? {
-        guard let prop = property, let value = prop.k else { return nil }
+    private static func buildTrackVec2(_ property: LottieAnimatedProperty?) -> Result<TrackVec2?, ImportError> {
+        guard let prop = property, let value = prop.k else { return .success(nil) }
 
         if prop.isAnimated {
             // Animated property
-            guard case .keyframes(let keyframes) = value else { return nil }
-            let sceneKeyframes = keyframes.compactMap { buildKeyframeVec2($0) }
-            return TrackVec2(t: "vec2", v: nil, k: sceneKeyframes)
+            guard case .keyframes(let keyframes) = value else { return .success(nil) }
+            var sceneKeyframes: [KeyframeVec2] = []
+            for kf in keyframes {
+                switch buildKeyframeVec2(kf) {
+                case .success(let keyframe):
+                    if let keyframe = keyframe {
+                        sceneKeyframes.append(keyframe)
+                    }
+                case .failure(let error):
+                    return .failure(error)
+                }
+            }
+            // PR#11-fix: return nil if no valid keyframes collected
+            if sceneKeyframes.isEmpty {
+                return .success(nil)
+            }
+            return .success(TrackVec2(t: "vec2", v: nil, k: sceneKeyframes))
         } else {
             // Constant property
             switch value {
             case .array(let arr):
-                return TrackVec2.constant(arr)
+                switch normalizeVec2(arr) {
+                case .success(let normalized):
+                    return .success(TrackVec2.constant(normalized))
+                case .failure(let error):
+                    return .failure(error)
+                }
             case .number(let num):
-                return TrackVec2.constant([num, num])
+                return .success(TrackVec2.constant([num, num]))
             case .keyframes(let keyframes):
                 // Single keyframe = constant
                 if let first = keyframes.first, let s = first.s?.asArray {
-                    return TrackVec2.constant(s)
+                    switch normalizeVec2(s) {
+                    case .success(let normalized):
+                        return .success(TrackVec2.constant(normalized))
+                    case .failure(let error):
+                        return .failure(error)
+                    }
                 }
-                return nil
+                return .success(nil)
             case .shape:
-                return nil
+                return .success(nil)
             }
         }
     }
 
-    private static func buildScaleTrack(_ property: LottieAnimatedProperty?) -> TrackVec2? {
-        guard let prop = property, let value = prop.k else { return nil }
+    private static func buildScaleTrack(_ property: LottieAnimatedProperty?) -> Result<TrackVec2?, ImportError> {
+        guard let prop = property, let value = prop.k else { return .success(nil) }
 
         // Scale in Lottie is in percent (100 = 1.0)
+        // PR#11: First normalize to vec2, then convert percent
         let convertScale: ([Float]) -> [Float] = { arr in
             arr.map { $0 / 100.0 }
         }
 
         if prop.isAnimated {
-            guard case .keyframes(let keyframes) = value else { return nil }
-            let sceneKeyframes: [KeyframeVec2] = keyframes.compactMap { kf in
-                guard let frame = kf.t, let s = kf.s?.asArray else { return nil }
-                let easing = buildEasing(kf.i, kf.o)
-                return KeyframeVec2(
-                    f: Int(frame),
-                    v: convertScale(s),
-                    h: kf.h == 1 ? true : nil,
-                    e: easing
-                )
+            guard case .keyframes(let keyframes) = value else { return .success(nil) }
+            var sceneKeyframes: [KeyframeVec2] = []
+            for kf in keyframes {
+                guard let frame = kf.t, let s = kf.s?.asArray else { continue }
+                switch normalizeVec2(s) {
+                case .success(let normalized):
+                    let easing = buildEasing(kf.i, kf.o)
+                    sceneKeyframes.append(KeyframeVec2(
+                        f: Int(frame),
+                        v: convertScale(normalized),
+                        h: kf.h == 1 ? true : nil,
+                        e: easing
+                    ))
+                case .failure(let error):
+                    return .failure(error)
+                }
             }
-            return TrackVec2(t: "vec2", v: nil, k: sceneKeyframes)
+            // PR#11-fix: return nil if no valid keyframes collected
+            if sceneKeyframes.isEmpty {
+                return .success(nil)
+            }
+            return .success(TrackVec2(t: "vec2", v: nil, k: sceneKeyframes))
         } else {
             switch value {
             case .array(let arr):
-                return TrackVec2.constant(convertScale(arr))
+                switch normalizeVec2(arr) {
+                case .success(let normalized):
+                    return .success(TrackVec2.constant(convertScale(normalized)))
+                case .failure(let error):
+                    return .failure(error)
+                }
             case .number(let num):
                 let scaled = num / 100.0
-                return TrackVec2.constant([scaled, scaled])
+                return .success(TrackVec2.constant([scaled, scaled]))
             case .keyframes(let keyframes):
                 if let first = keyframes.first, let s = first.s?.asArray {
-                    return TrackVec2.constant(convertScale(s))
+                    switch normalizeVec2(s) {
+                    case .success(let normalized):
+                        return .success(TrackVec2.constant(convertScale(normalized)))
+                    case .failure(let error):
+                        return .failure(error)
+                    }
                 }
-                return nil
+                return .success(nil)
             case .shape:
-                return nil
+                return .success(nil)
             }
         }
     }
@@ -329,15 +396,21 @@ public enum LottieToSceneIRCompiler {
         }
     }
 
-    private static func buildKeyframeVec2(_ kf: LottieKeyframe) -> KeyframeVec2? {
-        guard let frame = kf.t, let s = kf.s?.asArray else { return nil }
-        let easing = buildEasing(kf.i, kf.o)
-        return KeyframeVec2(
-            f: Int(frame),
-            v: s,
-            h: kf.h == 1 ? true : nil,
-            e: easing
-        )
+    private static func buildKeyframeVec2(_ kf: LottieKeyframe) -> Result<KeyframeVec2?, ImportError> {
+        guard let frame = kf.t, let s = kf.s?.asArray else { return .success(nil) }
+
+        switch normalizeVec2(s) {
+        case .success(let normalized):
+            let easing = buildEasing(kf.i, kf.o)
+            return .success(KeyframeVec2(
+                f: Int(frame),
+                v: normalized,
+                h: kf.h == 1 ? true : nil,
+                e: easing
+            ))
+        case .failure(let error):
+            return .failure(error)
+        }
     }
 
     private static func buildEasing(_ inHandle: LottieBezierHandle?, _ outHandle: LottieBezierHandle?) -> Easing? {
@@ -741,6 +814,24 @@ public enum LottieToSceneIRCompiler {
             return "bundle://\(p)"
         } else {
             return "bundle://\(asset.id)"
+        }
+    }
+
+    // MARK: - Vec2 Normalization (PR#11)
+
+    /// Normalizes array to vec2: drops Z and any extra components.
+    /// - len >= 2 → [arr[0], arr[1]]
+    /// - len == 1 → [arr[0], arr[0]]
+    /// - len == 0 → error ANIMATION_INVALID
+    private static func normalizeVec2(_ arr: [Float]) -> Result<[Float], ImportError> {
+        if arr.count >= 2 {
+            return .success([arr[0], arr[1]])
+        } else if arr.count == 1 {
+            return .success([arr[0], arr[0]])
+        } else {
+            return .failure(.animationInvalid(
+                message: "lottie: vec2 value has no components"
+            ))
         }
     }
 
