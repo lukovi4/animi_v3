@@ -163,6 +163,16 @@ public enum SceneIRValidator {
             return error
         }
 
+        // Validate masks (if present)
+        if let error = validateMasks(node) {
+            return error
+        }
+
+        // Validate matte (if present)
+        if let error = validateMatte(node, allNodeIds: allNodeIds) {
+            return error
+        }
+
         return nil
     }
 
@@ -233,6 +243,43 @@ public enum SceneIRValidator {
         return nil
     }
 
+    // MARK: - Masks Validation
+
+    private static func validateMasks(_ node: SceneIRNode) -> ImportError? {
+        guard let masks = node.masks else {
+            return nil
+        }
+
+        // Each mask must have a valid path
+        for (index, mask) in masks.enumerated() {
+            // Validate path has data (constant or keyframes)
+            if mask.path.v == nil && (mask.path.k == nil || mask.path.k!.isEmpty) {
+                return .templateInvalid(
+                    message: "sceneir: node '\(node.id)' mask[\(index)] has no path data"
+                )
+            }
+        }
+
+        return nil
+    }
+
+    // MARK: - Matte Validation
+
+    private static func validateMatte(_ node: SceneIRNode, allNodeIds: Set<String>) -> ImportError? {
+        guard let matte = node.matte else {
+            return nil
+        }
+
+        // Matte ref must point to existing node
+        guard allNodeIds.contains(matte.ref) else {
+            return .templateInvalid(
+                message: "sceneir: node '\(node.id)' matte references non-existent node '\(matte.ref)'"
+            )
+        }
+
+        return nil
+    }
+
     // MARK: - RenderOrder Validation
 
     private static func validateRenderOrder(_ renderOrder: [String], nodes: [SceneIRNode]) -> ImportError? {
@@ -254,6 +301,30 @@ public enum SceneIRValidator {
             guard nodeIds.contains(id) else {
                 return .templateInvalid(
                     message: "sceneir: renderOrder contains non-existent node id '\(id)'"
+                )
+            }
+        }
+
+        // Validate matte adjacency: matte node MUST immediately precede base node in renderOrder
+        // Per SceneIR Spec v1 Section 7.2
+        let nodesById = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        for (index, nodeId) in renderOrder.enumerated() {
+            guard let node = nodesById[nodeId], let matte = node.matte else {
+                continue
+            }
+
+            // Find matte node position in renderOrder
+            guard let matteIndex = renderOrder.firstIndex(of: matte.ref) else {
+                // Matte node must be in renderOrder
+                return .templateInvalid(
+                    message: "sceneir: node '\(nodeId)' matte references '\(matte.ref)' which is not in renderOrder"
+                )
+            }
+
+            // Matte must immediately precede base node
+            guard matteIndex == index - 1 else {
+                return .templateInvalid(
+                    message: "sceneir: node '\(nodeId)' matte '\(matte.ref)' must immediately precede base node in renderOrder"
                 )
             }
         }

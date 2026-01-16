@@ -1,0 +1,18 @@
+{
+  "v": "5.7.4",
+  "fr": 29.97,
+  "ip": 0,
+  "op": 90,
+  "w": 1080,
+  "h": 1920,
+  "nm": "Invalid FPS Animation",
+  "layers": [
+    {
+      "ty": 3,
+      "ind": 1,
+      "nm": "Null Layer",
+      "ip": 0,
+      "op": 90
+    }
+  ]
+}

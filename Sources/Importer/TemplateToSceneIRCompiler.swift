@@ -190,7 +190,7 @@ public enum TemplateToSceneIRCompiler {
         )
     }
 
-    /// PR#8: Builds image node as child of mb_* container with fit-based scale.
+    /// PR#9: Builds image node as child of mb_* container with fit-based scale and centered anchor.
     private static func buildImageNode(
         block: MediaBlock,
         frameCount: Int
@@ -214,19 +214,23 @@ public enum TemplateToSceneIRCompiler {
             scale = max(slotW / imgW, slotH / imgH)
         }
 
-        // Transform: local to parent mb_*, position at origin, fit-based scale
+        // PR#9: Transform with centered anchor for proper visual centering
+        // anchor = center of placeholder image (500, 500)
+        // position = [0,0] in parent mb_* space
         let transform = NodeTransform(
             p: TrackVec2.constant([0, 0]),
             r: TrackFloat.constant(0),
             s: TrackVec2.constant([scale, scale]),
-            a: nil,
+            a: TrackVec2.constant([imgW / 2, imgH / 2]),
             o: TrackFloat.constant(1)
         )
 
-        // PR#8: ext with slotW/slotH for debugging
+        // PR#9: ext with slotW/slotH and imgW/imgH for debugging
         let ext: [String: String] = [
             "slotW": formatFloat(slotW),
-            "slotH": formatFloat(slotH)
+            "slotH": formatFloat(slotH),
+            "imgW": formatFloat(imgW),
+            "imgH": formatFloat(imgH)
         ]
 
         return SceneIRNode(

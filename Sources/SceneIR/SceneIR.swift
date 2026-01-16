@@ -84,6 +84,14 @@ public struct SceneIRNode: Equatable {
     /// Built from fields in node root based on ty.
     public let payload: NodePayload?
 
+    /// MaskStack - masks applied to this node in order.
+    /// Per SceneIR Spec v1 Section 7.1.
+    public let masks: [Mask]?
+
+    /// Track Matte reference - matte node must immediately precede this node in renderOrder.
+    /// Per SceneIR Spec v1 Section 7.2.
+    public let matte: TrackMatte?
+
     /// Extension data (ignored in v1, placeholder).
     public let ext: [String: String]?
 
@@ -97,6 +105,8 @@ public struct SceneIRNode: Equatable {
         out: Int? = nil,
         start: Int? = nil,
         payload: NodePayload? = nil,
+        masks: [Mask]? = nil,
+        matte: TrackMatte? = nil,
         ext: [String: String]? = nil
     ) {
         self.id = id
@@ -108,6 +118,8 @@ public struct SceneIRNode: Equatable {
         self.out = out
         self.start = start
         self.payload = payload
+        self.masks = masks
+        self.matte = matte
         self.ext = ext
     }
 
@@ -115,7 +127,9 @@ public struct SceneIRNode: Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, ty, parent, name, tr
         case `in` = "in"
-        case out, start, ext
+        case out, start
+        case masks, matte
+        case ext
         // Type-specific fields (read from node root based on ty)
         case res   // for image
         case ref   // for precomp
@@ -139,6 +153,8 @@ extension SceneIRNode: Codable {
         `in` = try container.decodeIfPresent(Int.self, forKey: .in)
         out = try container.decodeIfPresent(Int.self, forKey: .out)
         start = try container.decodeIfPresent(Int.self, forKey: .start)
+        masks = try container.decodeIfPresent([Mask].self, forKey: .masks)
+        matte = try container.decodeIfPresent(TrackMatte.self, forKey: .matte)
         ext = try container.decodeIfPresent([String: String].self, forKey: .ext)
 
         // Build payload from type-specific fields in node root
@@ -183,6 +199,8 @@ extension SceneIRNode: Codable {
         try container.encodeIfPresent(`in`, forKey: .in)
         try container.encodeIfPresent(out, forKey: .out)
         try container.encodeIfPresent(start, forKey: .start)
+        try container.encodeIfPresent(masks, forKey: .masks)
+        try container.encodeIfPresent(matte, forKey: .matte)
         try container.encodeIfPresent(ext, forKey: .ext)
 
         // Type-specific fields to node root
@@ -458,6 +476,57 @@ public struct FillSpec: Codable, Equatable {
     public init(color: TrackColor, opacity: TrackFloat? = nil) {
         self.color = color
         self.opacity = opacity
+    }
+}
+
+// MARK: - Masks & Mattes (SceneIR Spec v1 Section 7)
+
+/// Mask operation mode.
+public enum MaskOperation: String, Codable, Equatable {
+    case add
+    case subtract
+    case intersect
+}
+
+/// Single mask in MaskStack.
+/// Per SceneIR Spec v1 Section 7.1.
+public struct Mask: Codable, Equatable {
+    /// Mask operation: add, subtract, intersect.
+    public let op: MaskOperation
+    /// Mask path (can be animated).
+    public let path: TrackPath
+    /// Inverted mask flag. nil is treated as false.
+    public let inv: Bool?
+
+    public init(op: MaskOperation, path: TrackPath, inv: Bool? = nil) {
+        self.op = op
+        self.path = path
+        self.inv = inv
+    }
+
+    /// Returns effective inverted value (nil treated as false).
+    public var isInverted: Bool {
+        return inv ?? false
+    }
+}
+
+/// Track Matte mode.
+public enum MatteMode: String, Codable, Equatable {
+    case alpha
+    case inverted
+}
+
+/// Track Matte reference.
+/// Per SceneIR Spec v1 Section 7.2.
+public struct TrackMatte: Codable, Equatable {
+    /// Matte mode: alpha or inverted.
+    public let mode: MatteMode
+    /// Reference to matte node ID.
+    public let ref: String
+
+    public init(mode: MatteMode, ref: String) {
+        self.mode = mode
+        self.ref = ref
     }
 }
 

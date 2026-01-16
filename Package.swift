@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "CoreTypes", targets: ["CoreTypes"]),
         .library(name: "TemplateSpec", targets: ["TemplateSpec"]),
         .library(name: "SceneIR", targets: ["SceneIR"]),
+        .library(name: "LottieImport", targets: ["LottieImport"]),
         .library(name: "Importer", targets: ["Importer"]),
         .executable(name: "tve-tool", targets: ["tve-tool"])
     ],
@@ -36,6 +37,13 @@ let package = Package(
             path: "Sources/SceneIR"
         ),
 
+        // LottieImport - Lottie JSON parsing, validation, compilation to SceneIR
+        .target(
+            name: "LottieImport",
+            dependencies: ["CoreTypes", "SceneIR"],
+            path: "Sources/LottieImport"
+        ),
+
         // Importer - import pipeline (stub for PR#1)
         .target(
             name: "Importer",
@@ -53,7 +61,7 @@ let package = Package(
         // CLI tool
         .executableTarget(
             name: "tve-tool",
-            dependencies: ["CoreTypes", "Importer", "SceneIR", "TVEToolCore"],
+            dependencies: ["CoreTypes", "Importer", "SceneIR", "LottieImport", "TVEToolCore"],
             path: "Sources/tve-tool"
         ),
 
@@ -83,6 +91,13 @@ let package = Package(
             name: "TVEToolTests",
             dependencies: ["TVEToolCore", "CoreTypes"],
             path: "Tests/TVEToolTests"
+        ),
+
+        .testTarget(
+            name: "LottieImportTests",
+            dependencies: ["LottieImport", "SceneIR", "CoreTypes"],
+            path: "Tests/LottieImportTests",
+            resources: [.copy("Fixtures")]
         )
     ]
 )

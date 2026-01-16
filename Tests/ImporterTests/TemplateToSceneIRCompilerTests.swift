@@ -365,4 +365,53 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
         XCTAssertEqual(ext?["slotW"], "200")
         XCTAssertEqual(ext?["slotH"], "100")
     }
+
+    // MARK: - PR#9: Anchor + Position Tests
+
+    func testImageAnchorIsCenterOfPlaceholder() throws {
+        // PR#9: img_* anchor should be center of placeholder (500, 500) for 1000x1000
+        let data = try loadFixture("template_fit_contain")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let anchor = imgNode?.tr?.a?.v
+        XCTAssertNotNil(anchor)
+        XCTAssertEqual(anchor?[0], 500) // imgW / 2 = 1000 / 2
+        XCTAssertEqual(anchor?[1], 500) // imgH / 2 = 1000 / 2
+    }
+
+    func testImagePositionRemainsZero() throws {
+        // PR#9: img_* position should remain [0, 0] in parent mb_* space
+        let data = try loadFixture("template_fit_contain")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let position = imgNode?.tr?.p?.v
+        XCTAssertNotNil(position)
+        XCTAssertEqual(position?[0], 0)
+        XCTAssertEqual(position?[1], 0)
+    }
+
+    func testImageExtContainsSlotWHAndImgWH() throws {
+        // PR#9: img_* ext should contain slotW, slotH, imgW, imgH
+        let data = try loadFixture("template_fit_contain")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        let imgNode = sceneIR.nodes.first { $0.id == "img_block-1" }
+        XCTAssertNotNil(imgNode)
+
+        let ext = imgNode?.ext
+        XCTAssertNotNil(ext)
+        XCTAssertEqual(ext?["slotW"], "200")
+        XCTAssertEqual(ext?["slotH"], "100")
+        XCTAssertEqual(ext?["imgW"], "1000")
+        XCTAssertEqual(ext?["imgH"], "1000")
+    }
 }

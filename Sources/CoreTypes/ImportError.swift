@@ -12,6 +12,9 @@ public enum ImportError: Error, Equatable {
     /// Lottie animation file is missing.
     case animationMissing(message: String)
 
+    /// Lottie animation structure is invalid (malformed JSON, missing required fields like layer.ind, non-integer fps).
+    case animationInvalid(message: String)
+
     /// Lottie contains unsupported/forbidden feature.
     case lottieUnsupported(message: String)
 
@@ -36,6 +39,8 @@ public enum ImportError: Error, Equatable {
             return "TEMPLATE_PROFILE_UNSUPPORTED"
         case .animationMissing:
             return "ANIMATION_MISSING"
+        case .animationInvalid:
+            return "ANIMATION_INVALID"
         case .lottieUnsupported:
             return "LOTTIE_UNSUPPORTED"
         case .resourceMissing:
@@ -55,6 +60,7 @@ public enum ImportError: Error, Equatable {
         case .templateInvalid(let msg),
              .templateProfileUnsupported(let msg),
              .animationMissing(let msg),
+             .animationInvalid(let msg),
              .lottieUnsupported(let msg),
              .resourceMissing(let msg),
              .resourceInvalid(let msg),

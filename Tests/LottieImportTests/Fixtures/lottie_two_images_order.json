@@ -1,0 +1,41 @@
+{
+  "v": "5.7.4",
+  "fr": 30,
+  "ip": 0,
+  "op": 90,
+  "w": 1080,
+  "h": 1920,
+  "nm": "Two Images Order Test",
+  "layers": [
+    {
+      "ty": 2,
+      "ind": 1,
+      "nm": "Top Image",
+      "ip": 0,
+      "op": 90,
+      "refId": "img_001"
+    },
+    {
+      "ty": 2,
+      "ind": 2,
+      "nm": "Bottom Image",
+      "ip": 0,
+      "op": 90,
+      "refId": "img_002"
+    }
+  ],
+  "assets": [
+    {
+      "id": "img_001",
+      "w": 500,
+      "h": 500,
+      "p": "top.png"
+    },
+    {
+      "id": "img_002",
+      "w": 500,
+      "h": 500,
+      "p": "bottom.png"
+    }
+  ]
+}

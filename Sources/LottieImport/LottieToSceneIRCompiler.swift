@@ -1,0 +1,818 @@
+import Foundation
+import CoreTypes
+import SceneIR
+
+/// Compiles Lottie animation to SceneIR.
+/// Based on Lottie Import Specification v1.0.
+///
+/// ## Error Categories Contract (PR#10.1 D1)
+///
+/// This compiler may return the following error categories:
+/// - `ANIMATION_INVALID`: Invalid mask path format, missing vertices
+/// - `LOTTIE_UNSUPPORTED`: Animated mask paths (not supported in v1)
+///
+/// See `LottieValidator` for the complete error categories contract.
+public enum LottieToSceneIRCompiler {
+
+    // MARK: - Public API
+
+    /// Compiles a Lottie animation to SceneIR.
+    /// - Parameters:
+    ///   - animation: The validated Lottie animation.
+    ///   - resources: Optional image resources resolver.
+    /// - Returns: `.success(SceneIR)` or `.failure(ImportError)`.
+    public static func compile(_ animation: LottieAnimation) -> Result<SceneIR, ImportError> {
+        // Build canvas
+        let canvas = buildCanvas(animation)
+
+        // Build nodes from layers
+        var nodes: [SceneIRNode] = []
+
+        // Process layers in reverse order to match visual stacking.
+        // Per Lottie specification: layers[0] is visually on top.
+        // Per SceneIR Spec v1 Section 4.2 (renderOrder): first element renders first (back), last element renders last (front).
+        // Therefore: Lottie layers must be reversed so that layer[0] ends up last in renderOrder (front).
+        let reversedLayers = Array(animation.layers.reversed())
+
+        for layer in reversedLayers {
+            guard layer.ind != nil else {
+                return .failure(.animationInvalid(
+                    message: "lottie: layer.ind is required"
+                ))
+            }
+
+            // Compile layer to node
+            switch compileLayer(layer, animation: animation) {
+            case .success(let node):
+                nodes.append(node)
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+
+        // Build renderOrder with matte adjacency guarantee (PR#10-fix blocker 3)
+        let renderOrder = buildRenderOrder(layers: reversedLayers, animation: animation)
+
+        // Build resources
+        let resources = buildResources(animation)
+
+        // Create SceneIR
+        let sceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: canvas,
+            nodes: nodes,
+            renderOrder: renderOrder,
+            resources: resources
+        )
+
+        // Canonicalize
+        let canonicalized = SceneIRCanonicalizer.canonicalize(sceneIR)
+
+        return .success(canonicalized)
+    }
+
+    // MARK: - Canvas
+
+    private static func buildCanvas(_ animation: LottieAnimation) -> SceneIRCanvas {
+        let fps = Int(animation.fr) // Already validated to be integer
+        let frameCount = Int(animation.op - animation.ip)
+
+        return SceneIRCanvas(
+            width: animation.w,
+            height: animation.h,
+            fps: fps,
+            frameCount: frameCount
+        )
+    }
+
+    // MARK: - Layer Compilation
+
+    private static func compileLayer(_ layer: LottieLayer, animation: LottieAnimation) -> Result<SceneIRNode, ImportError> {
+        guard let ind = layer.ind else {
+            return .failure(.animationInvalid(message: "lottie: layer.ind is required"))
+        }
+
+        let nodeId = "l_\(ind)"
+
+        // Build parent reference (PR#10 critical correction #3)
+        let parentId: String?
+        if let parent = layer.parent {
+            parentId = "l_\(parent)"
+        } else {
+            parentId = nil
+        }
+
+        // Build timing
+        // PR#10-fix blocker 4: start = layer.st - animation.ip, nil if st is absent (not 0)
+        // Per SceneIR spec: start is optional
+        let start: Int?
+        if let st = layer.st {
+            start = Int(st - animation.ip)
+        } else {
+            start = nil
+        }
+
+        let inFrame = Int(layer.ip - animation.ip)
+        let outFrame = Int(layer.op - animation.ip)
+
+        // Build transform
+        let transform = buildTransform(layer.ks)
+
+        // Build masks
+        let masks: [Mask]?
+        switch buildMasks(layer.masksProperties) {
+        case .success(let m):
+            masks = m
+        case .failure(let error):
+            return .failure(error)
+        }
+
+        // Build matte
+        let matte = buildMatte(layer, animation: animation)
+
+        // Build payload and determine type
+        let nodeType: NodeType
+        let payload: NodePayload?
+        switch buildPayload(layer) {
+        case .success(let (type, p)):
+            nodeType = type
+            payload = p
+        case .failure(let error):
+            return .failure(error)
+        }
+
+        let node = SceneIRNode(
+            id: nodeId,
+            ty: nodeType,
+            parent: parentId,
+            name: layer.nm,
+            tr: transform,
+            in: inFrame,
+            out: outFrame,
+            start: start,
+            payload: payload,
+            masks: masks,
+            matte: matte,
+            ext: nil
+        )
+
+        return .success(node)
+    }
+
+    // MARK: - Transform
+
+    private static func buildTransform(_ lottieTransform: LottieTransform?) -> NodeTransform? {
+        guard let ks = lottieTransform else { return nil }
+
+        let position = buildTrackVec2(ks.p)
+        let scale = buildScaleTrack(ks.s)
+        let rotation = buildRotationTrack(ks.r)
+        let anchor = buildTrackVec2(ks.a)
+        let opacity = buildOpacityTrack(ks.o)
+
+        // Return nil if all components are nil
+        if position == nil && scale == nil && rotation == nil && anchor == nil && opacity == nil {
+            return nil
+        }
+
+        return NodeTransform(
+            p: position,
+            r: rotation,
+            s: scale,
+            a: anchor,
+            o: opacity
+        )
+    }
+
+    private static func buildTrackVec2(_ property: LottieAnimatedProperty?) -> TrackVec2? {
+        guard let prop = property, let value = prop.k else { return nil }
+
+        if prop.isAnimated {
+            // Animated property
+            guard case .keyframes(let keyframes) = value else { return nil }
+            let sceneKeyframes = keyframes.compactMap { buildKeyframeVec2($0) }
+            return TrackVec2(t: "vec2", v: nil, k: sceneKeyframes)
+        } else {
+            // Constant property
+            switch value {
+            case .array(let arr):
+                return TrackVec2.constant(arr)
+            case .number(let num):
+                return TrackVec2.constant([num, num])
+            case .keyframes(let keyframes):
+                // Single keyframe = constant
+                if let first = keyframes.first, let s = first.s?.asArray {
+                    return TrackVec2.constant(s)
+                }
+                return nil
+            case .shape:
+                return nil
+            }
+        }
+    }
+
+    private static func buildScaleTrack(_ property: LottieAnimatedProperty?) -> TrackVec2? {
+        guard let prop = property, let value = prop.k else { return nil }
+
+        // Scale in Lottie is in percent (100 = 1.0)
+        let convertScale: ([Float]) -> [Float] = { arr in
+            arr.map { $0 / 100.0 }
+        }
+
+        if prop.isAnimated {
+            guard case .keyframes(let keyframes) = value else { return nil }
+            let sceneKeyframes: [KeyframeVec2] = keyframes.compactMap { kf in
+                guard let frame = kf.t, let s = kf.s?.asArray else { return nil }
+                let easing = buildEasing(kf.i, kf.o)
+                return KeyframeVec2(
+                    f: Int(frame),
+                    v: convertScale(s),
+                    h: kf.h == 1 ? true : nil,
+                    e: easing
+                )
+            }
+            return TrackVec2(t: "vec2", v: nil, k: sceneKeyframes)
+        } else {
+            switch value {
+            case .array(let arr):
+                return TrackVec2.constant(convertScale(arr))
+            case .number(let num):
+                let scaled = num / 100.0
+                return TrackVec2.constant([scaled, scaled])
+            case .keyframes(let keyframes):
+                if let first = keyframes.first, let s = first.s?.asArray {
+                    return TrackVec2.constant(convertScale(s))
+                }
+                return nil
+            case .shape:
+                return nil
+            }
+        }
+    }
+
+    private static func buildRotationTrack(_ property: LottieAnimatedProperty?) -> TrackFloat? {
+        guard let prop = property, let value = prop.k else { return nil }
+
+        // Rotation in Lottie is degrees, SceneIR is radians
+        let degreesToRadians: (Float) -> Float = { $0 * .pi / 180.0 }
+
+        if prop.isAnimated {
+            guard case .keyframes(let keyframes) = value else { return nil }
+            let sceneKeyframes: [KeyframeFloat] = keyframes.compactMap { kf in
+                guard let frame = kf.t, let s = kf.s?.asArray, let deg = s.first else { return nil }
+                let easing = buildEasing(kf.i, kf.o)
+                return KeyframeFloat(
+                    f: Int(frame),
+                    v: degreesToRadians(deg),
+                    h: kf.h == 1 ? true : nil,
+                    e: easing
+                )
+            }
+            return TrackFloat(t: "float", v: nil, k: sceneKeyframes)
+        } else {
+            switch value {
+            case .number(let num):
+                return TrackFloat.constant(degreesToRadians(num))
+            case .array(let arr):
+                if let deg = arr.first {
+                    return TrackFloat.constant(degreesToRadians(deg))
+                }
+                return nil
+            case .keyframes(let keyframes):
+                if let first = keyframes.first, let s = first.s?.asArray, let deg = s.first {
+                    return TrackFloat.constant(degreesToRadians(deg))
+                }
+                return nil
+            case .shape:
+                return nil
+            }
+        }
+    }
+
+    private static func buildOpacityTrack(_ property: LottieAnimatedProperty?) -> TrackFloat? {
+        guard let prop = property, let value = prop.k else { return nil }
+
+        // Opacity in Lottie is 0-100, SceneIR is 0-1
+        let convertOpacity: (Float) -> Float = { $0 / 100.0 }
+
+        if prop.isAnimated {
+            guard case .keyframes(let keyframes) = value else { return nil }
+            let sceneKeyframes: [KeyframeFloat] = keyframes.compactMap { kf in
+                guard let frame = kf.t, let s = kf.s?.asArray, let op = s.first else { return nil }
+                let easing = buildEasing(kf.i, kf.o)
+                return KeyframeFloat(
+                    f: Int(frame),
+                    v: convertOpacity(op),
+                    h: kf.h == 1 ? true : nil,
+                    e: easing
+                )
+            }
+            return TrackFloat(t: "float", v: nil, k: sceneKeyframes)
+        } else {
+            switch value {
+            case .number(let num):
+                return TrackFloat.constant(convertOpacity(num))
+            case .array(let arr):
+                if let op = arr.first {
+                    return TrackFloat.constant(convertOpacity(op))
+                }
+                return nil
+            case .keyframes(let keyframes):
+                if let first = keyframes.first, let s = first.s?.asArray, let op = s.first {
+                    return TrackFloat.constant(convertOpacity(op))
+                }
+                return nil
+            case .shape:
+                return nil
+            }
+        }
+    }
+
+    private static func buildKeyframeVec2(_ kf: LottieKeyframe) -> KeyframeVec2? {
+        guard let frame = kf.t, let s = kf.s?.asArray else { return nil }
+        let easing = buildEasing(kf.i, kf.o)
+        return KeyframeVec2(
+            f: Int(frame),
+            v: s,
+            h: kf.h == 1 ? true : nil,
+            e: easing
+        )
+    }
+
+    private static func buildEasing(_ inHandle: LottieBezierHandle?, _ outHandle: LottieBezierHandle?) -> Easing? {
+        guard let inH = inHandle, let outH = outHandle else { return nil }
+
+        let inX = extractHandleValue(inH.x) ?? [0]
+        let inY = extractHandleValue(inH.y) ?? [0]
+        let outX = extractHandleValue(outH.x) ?? [1]
+        let outY = extractHandleValue(outH.y) ?? [1]
+
+        // Clamp bezier handles to [0, 1]
+        let clampedIn = [min(max(inX.first ?? 0, 0), 1), min(max(inY.first ?? 0, 0), 1)]
+        let clampedOut = [min(max(outX.first ?? 1, 0), 1), min(max(outY.first ?? 1, 0), 1)]
+
+        return Easing(in: clampedIn, out: clampedOut)
+    }
+
+    private static func extractHandleValue(_ value: LottieHandleValue?) -> [Float]? {
+        guard let v = value else { return nil }
+        switch v {
+        case .single(let f):
+            return [f]
+        case .array(let arr):
+            return arr
+        }
+    }
+
+    // MARK: - Masks
+
+    private static func buildMasks(_ lottieMasks: [LottieMask]?) -> Result<[Mask]?, ImportError> {
+        guard let masks = lottieMasks, !masks.isEmpty else { return .success(nil) }
+
+        var result: [Mask] = []
+        for mask in masks {
+            switch buildMaskPath(mask.pt) {
+            case .success(let path):
+                guard let path = path else { continue }
+
+                let op: MaskOperation
+                switch mask.mode {
+                case "a": op = .add
+                case "s": op = .subtract
+                case "i": op = .intersect
+                default: op = .add
+                }
+
+                result.append(Mask(op: op, path: path, inv: mask.inv))
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+
+        return .success(result.isEmpty ? nil : result)
+    }
+
+    private static func buildMaskPath(_ property: LottieAnimatedProperty?) -> Result<TrackPath?, ImportError> {
+        guard let prop = property, let value = prop.k else { return .success(nil) }
+
+        // PR#10.1 requirement E: animated mask paths are not supported
+        if prop.isAnimated {
+            return .failure(.lottieUnsupported(
+                message: "lottie: animated mask path is not supported"
+            ))
+        }
+
+        // Constant path - parse shape data
+        switch value {
+        case .shape(let shapeData):
+            // Convert Lottie shape data to SceneIR PathValue
+            guard let vertices = shapeData.v, !vertices.isEmpty else {
+                return .failure(.animationInvalid(
+                    message: "lottie: mask path has no vertices"
+                ))
+            }
+
+            let pathValue = PathValue(
+                c: shapeData.c ?? false,
+                p: vertices,
+                i: shapeData.i ?? vertices.map { _ in [0.0, 0.0] },
+                o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
+            )
+            return .success(TrackPath(t: "path", v: pathValue, k: nil))
+
+        case .keyframes:
+            // This shouldn't happen for non-animated property, but handle it
+            return .failure(.lottieUnsupported(
+                message: "lottie: animated mask path is not supported"
+            ))
+
+        default:
+            // Number or array - invalid for path
+            return .failure(.animationInvalid(
+                message: "lottie: invalid mask path format"
+            ))
+        }
+    }
+
+    // MARK: - Matte
+
+    private static func buildMatte(_ layer: LottieLayer, animation: LottieAnimation) -> TrackMatte? {
+        guard let tt = layer.tt, tt != 0 else { return nil }
+
+        let mode: MatteMode
+        switch tt {
+        case 1: mode = .alpha
+        case 2: mode = .inverted
+        default: mode = .alpha
+        }
+
+        // Find matte layer (layer above in Lottie order)
+        guard let layerIndex = animation.layers.firstIndex(where: { $0.ind == layer.ind }),
+              layerIndex > 0 else {
+            return nil
+        }
+
+        let matteLayer = animation.layers[layerIndex - 1]
+        guard let matteInd = matteLayer.ind else { return nil }
+
+        return TrackMatte(mode: mode, ref: "l_\(matteInd)")
+    }
+
+    // MARK: - Payload
+
+    private static func buildPayload(_ layer: LottieLayer) -> Result<(NodeType, NodePayload?), ImportError> {
+        switch layer.ty {
+        case .null:
+            return .success((.null, nil))
+
+        case .image:
+            if let refId = layer.refId {
+                return .success((.image, .image(ImagePayload(res: refId))))
+            }
+            return .success((.null, nil))
+
+        case .precomp:
+            if let refId = layer.refId {
+                return .success((.precomp, .precomp(PrecompPayload(ref: refId))))
+            }
+            return .success((.null, nil))
+
+        case .shape:
+            // Build shape from shapes array
+            if let shapes = layer.shapes {
+                switch extractShapeData(shapes) {
+                case .success(let (path, fill)):
+                    if path != nil || fill != nil {
+                        return .success((.shape, .shape(ShapePayload(path: path, fill: fill))))
+                    }
+                case .failure(let error):
+                    return .failure(error)
+                }
+            }
+            return .success((.shape, nil))
+
+        default:
+            return .success((.null, nil))
+        }
+    }
+
+    private static func extractShapeData(_ shapes: [LottieShapeItem]) -> Result<(TrackPath?, FillSpec?), ImportError> {
+        var path: TrackPath?
+        var fill: FillSpec?
+        var encounteredError: ImportError?
+
+        func processItems(_ items: [LottieShapeItem]) {
+            for item in items {
+                // Stop processing if we hit an error
+                if encounteredError != nil { return }
+
+                switch item.ty {
+                case .group:
+                    if let nested = item.it {
+                        processItems(nested)
+                    }
+                case .shape:
+                    if let ks = item.ks {
+                        switch buildShapePath(ks) {
+                        case .success(let p):
+                            path = p
+                        case .failure(let error):
+                            encounteredError = error
+                            return
+                        }
+                    }
+                case .rect:
+                    // Convert rect to path
+                    path = buildRectPath(item)
+                case .fill:
+                    fill = buildFillSpec(item)
+                default:
+                    break
+                }
+            }
+        }
+
+        processItems(shapes)
+
+        if let error = encounteredError {
+            return .failure(error)
+        }
+
+        return .success((path, fill))
+    }
+
+    /// PR#10-fix blocker 5: Return error for animated shape paths instead of silent nil
+    private static func buildShapePath(_ property: LottieAnimatedProperty) -> Result<TrackPath?, ImportError> {
+        guard let value = property.k else { return .success(nil) }
+
+        // PR#10-fix blocker 5: animated shape paths return LOTTIE_UNSUPPORTED
+        if property.isAnimated {
+            return .failure(.lottieUnsupported(
+                message: "lottie: animated shape path is not supported"
+            ))
+        }
+
+        // Parse constant shape data
+        switch value {
+        case .shape(let shapeData):
+            guard let vertices = shapeData.v, !vertices.isEmpty else { return .success(nil) }
+
+            let pathValue = PathValue(
+                c: shapeData.c ?? false,
+                p: vertices,
+                i: shapeData.i ?? vertices.map { _ in [0.0, 0.0] },
+                o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
+            )
+            return .success(TrackPath(t: "path", v: pathValue, k: nil))
+
+        case .keyframes:
+            // Keyframes present but isAnimated=false means single keyframe
+            // This is still considered animated data format, reject it
+            return .failure(.lottieUnsupported(
+                message: "lottie: animated shape path is not supported"
+            ))
+
+        default:
+            return .success(nil)
+        }
+    }
+
+    private static func buildRectPath(_ item: LottieShapeItem) -> TrackPath? {
+        // PR#10.1 requirement B2: Convert rect to bezier path with 4 points
+        // Get size from s property
+        guard let sizeProp = item.s, let sizeValue = sizeProp.k else { return nil }
+
+        let size: [Float]
+        switch sizeValue {
+        case .array(let arr):
+            size = arr
+        case .number(let num):
+            size = [num, num]
+        case .keyframes(let keyframes):
+            // For animated rect, use first keyframe value
+            if let first = keyframes.first, let s = first.s?.asArray {
+                size = s
+            } else {
+                return nil
+            }
+        case .shape:
+            return nil
+        }
+
+        guard size.count >= 2 else { return nil }
+
+        let w = size[0]
+        let h = size[1]
+
+        // Get position from p property (defaults to [0, 0])
+        var pos: [Float] = [0, 0]
+        if let posProp = item.p, let posValue = posProp.k {
+            switch posValue {
+            case .array(let arr):
+                pos = arr
+            case .number(let num):
+                pos = [num, num]
+            case .keyframes(let keyframes):
+                if let first = keyframes.first, let s = first.s?.asArray {
+                    pos = s
+                }
+            case .shape:
+                break
+            }
+        }
+
+        // Build rectangle vertices centered on position
+        // Lottie rects are centered on position
+        let halfW = w / 2
+        let halfH = h / 2
+        let cx = pos.count > 0 ? pos[0] : 0
+        let cy = pos.count > 1 ? pos[1] : 0
+
+        let vertices: [[Float]] = [
+            [cx - halfW, cy - halfH],  // top-left
+            [cx + halfW, cy - halfH],  // top-right
+            [cx + halfW, cy + halfH],  // bottom-right
+            [cx - halfW, cy + halfH]   // bottom-left
+        ]
+
+        // Zero tangents for straight lines
+        let zeroTangents: [[Float]] = [[0, 0], [0, 0], [0, 0], [0, 0]]
+
+        let pathValue = PathValue(c: true, p: vertices, i: zeroTangents, o: zeroTangents)
+        return TrackPath(t: "path", v: pathValue, k: nil)
+    }
+
+    private static func buildFillSpec(_ item: LottieShapeItem) -> FillSpec? {
+        guard let colorProp = item.c else { return nil }
+
+        let color = buildColorTrack(colorProp)
+        let opacity = item.o.flatMap { buildOpacityTrack($0) }
+
+        return FillSpec(color: color, opacity: opacity)
+    }
+
+    private static func buildColorTrack(_ property: LottieAnimatedProperty) -> TrackColor {
+        guard let value = property.k else {
+            return TrackColor.constant([1, 1, 1, 1])
+        }
+
+        if property.isAnimated {
+            guard case .keyframes(let keyframes) = value else {
+                return TrackColor.constant([1, 1, 1, 1])
+            }
+            let sceneKeyframes: [KeyframeColor] = keyframes.compactMap { kf in
+                guard let frame = kf.t, let s = kf.s?.asArray else { return nil }
+                // Lottie colors are RGB 0-1, add alpha
+                var rgba = s
+                if rgba.count == 3 {
+                    rgba.append(1.0)
+                }
+                return KeyframeColor(f: Int(frame), v: rgba)
+            }
+            return TrackColor(t: "color", v: nil, k: sceneKeyframes)
+        } else {
+            switch value {
+            case .array(let arr):
+                var rgba = arr
+                if rgba.count == 3 {
+                    rgba.append(1.0)
+                }
+                return TrackColor.constant(rgba)
+            default:
+                return TrackColor.constant([1, 1, 1, 1])
+            }
+        }
+    }
+
+    // MARK: - Resources
+
+    private static func buildResources(_ animation: LottieAnimation) -> SceneIRResources? {
+        guard let assets = animation.assets else { return nil }
+
+        var images: [String: ImageResource] = [:]
+        var precomps: [String: PrecompResource] = [:]
+
+        for asset in assets {
+            if asset.isImage {
+                let uri = buildImageUri(asset)
+                let resource = ImageResource(
+                    w: asset.w ?? 0,
+                    h: asset.h ?? 0,
+                    uri: uri,
+                    cs: "srgb",
+                    alpha: "straight"
+                )
+                images[asset.id] = resource
+            } else if asset.isPrecomp {
+                if let layers = asset.layers {
+                    // Create nested animation for precomp
+                    let nestedAnimation = LottieAnimation(
+                        fr: animation.fr,
+                        ip: animation.ip,
+                        op: animation.op,
+                        w: asset.w ?? animation.w,
+                        h: asset.h ?? animation.h,
+                        layers: layers
+                    )
+
+                    // Compile nested animation
+                    if case .success(let nestedSceneIR) = compile(nestedAnimation) {
+                        precomps[asset.id] = PrecompResource(sceneIR: nestedSceneIR)
+                    }
+                }
+            }
+        }
+
+        if images.isEmpty && precomps.isEmpty {
+            return nil
+        }
+
+        return SceneIRResources(
+            images: images.isEmpty ? nil : images,
+            precomps: precomps.isEmpty ? nil : precomps
+        )
+    }
+
+    private static func buildImageUri(_ asset: LottieAsset) -> String {
+        if let u = asset.u, let p = asset.p {
+            return "bundle://\(u)\(p)"
+        } else if let p = asset.p {
+            return "bundle://\(p)"
+        } else {
+            return "bundle://\(asset.id)"
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func isRenderable(_ layer: LottieLayer) -> Bool {
+        switch layer.ty {
+        case .image, .shape, .precomp:
+            return true
+        case .null:
+            return false
+        default:
+            return false
+        }
+    }
+
+    // MARK: - RenderOrder with Matte Adjacency (PR#10-fix blocker 3)
+
+    /// Builds renderOrder ensuring matte adjacency.
+    /// - If layer L has tt (track matte), matte layer (previous in Lottie order) must immediately precede L in renderOrder.
+    /// - Matte layers are always added to renderOrder even if they would normally be excluded (e.g., null layers).
+    ///
+    /// Lottie order: [matte, base, ...] where base.tt points to using matte above it.
+    /// In reversed order (for SceneIR): we process from bottom to top.
+    private static func buildRenderOrder(layers: [LottieLayer], animation: LottieAnimation) -> [String] {
+        var renderOrder: [String] = []
+        var addedToRenderOrder = Set<String>()
+
+        // Build index map for quick lookup: ind -> layer
+        var layerByInd: [Int: LottieLayer] = [:]
+        for layer in animation.layers {
+            if let ind = layer.ind {
+                layerByInd[ind] = layer
+            }
+        }
+
+        // Process layers in reversed order (bottom to top for SceneIR)
+        for layer in layers {
+            guard let ind = layer.ind else { continue }
+            let nodeId = "l_\(ind)"
+
+            // Skip if already added (e.g., as matte for another layer)
+            if addedToRenderOrder.contains(nodeId) {
+                continue
+            }
+
+            // Check if this layer has a track matte (tt != 0)
+            if let tt = layer.tt, tt != 0 {
+                // Find matte layer (layer immediately above in Lottie order, i.e., index - 1)
+                if let lottieIndex = animation.layers.firstIndex(where: { $0.ind == ind }),
+                   lottieIndex > 0 {
+                    let matteLayer = animation.layers[lottieIndex - 1]
+                    if let matteInd = matteLayer.ind {
+                        let matteNodeId = "l_\(matteInd)"
+
+                        // Add matte first (if not already added)
+                        if !addedToRenderOrder.contains(matteNodeId) {
+                            renderOrder.append(matteNodeId)
+                            addedToRenderOrder.insert(matteNodeId)
+                        }
+                    }
+                }
+            }
+
+            // Add current layer if it's renderable OR if it's a matte for another layer
+            // (Matte layers get added above when processing the base layer)
+            if isRenderable(layer) {
+                renderOrder.append(nodeId)
+                addedToRenderOrder.insert(nodeId)
+            }
+        }
+
+        return renderOrder
+    }
+}

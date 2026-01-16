@@ -1,0 +1,477 @@
+import XCTest
+@testable import LottieImport
+@testable import SceneIR
+@testable import CoreTypes
+
+final class LottieImportTests: XCTestCase {
+
+    // MARK: - Helper
+
+    private func loadFixture(_ name: String) throws -> Data {
+        let bundle = Bundle.module
+        guard let url = bundle.url(forResource: name, withExtension: "json", subdirectory: "Fixtures") else {
+            throw NSError(domain: "LottieImportTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Fixture not found: \(name)"])
+        }
+        return try Data(contentsOf: url)
+    }
+
+    private func loadLottie(_ name: String) throws -> LottieAnimation {
+        let data = try loadFixture(name)
+        return try JSONDecoder().decode(LottieAnimation.self, from: data)
+    }
+
+    // MARK: - Parsing Tests
+
+    func testParseLottie_ValidImage() throws {
+        let animation = try loadLottie("lottie_valid_image")
+
+        XCTAssertEqual(animation.fr, 30)
+        XCTAssertEqual(animation.ip, 0)
+        XCTAssertEqual(animation.op, 90)
+        XCTAssertEqual(animation.w, 1080)
+        XCTAssertEqual(animation.h, 1920)
+        XCTAssertEqual(animation.layers.count, 1)
+        XCTAssertEqual(animation.layers.first?.ty, .image)
+        XCTAssertEqual(animation.layers.first?.ind, 1)
+        XCTAssertEqual(animation.layers.first?.refId, "img_001")
+        XCTAssertEqual(animation.assets?.count, 1)
+    }
+
+    func testParseLottie_ShapeLayer() throws {
+        let animation = try loadLottie("lottie_shape_layer")
+
+        XCTAssertEqual(animation.layers.count, 1)
+        XCTAssertEqual(animation.layers.first?.ty, .shape)
+        XCTAssertNotNil(animation.layers.first?.shapes)
+    }
+
+    func testParseLottie_WithParent() throws {
+        let animation = try loadLottie("lottie_with_parent")
+
+        XCTAssertEqual(animation.layers.count, 2)
+
+        let parentLayer = animation.layers.first { $0.ind == 1 }
+        let childLayer = animation.layers.first { $0.ind == 2 }
+
+        XCTAssertNil(parentLayer?.parent)
+        XCTAssertEqual(childLayer?.parent, 1)
+    }
+
+    // MARK: - Validator Tests
+
+    func testValidateLottie_ValidImage_Success() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieValidator.validate(animation)
+
+        guard case .success = result else {
+            XCTFail("Expected success")
+            return
+        }
+    }
+
+    func testValidateLottie_InvalidFPS_ReturnsAnimationInvalid() throws {
+        let animation = try loadLottie("lottie_invalid_fps")
+        let result = LottieValidator.validate(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure")
+            return
+        }
+
+        XCTAssertEqual(error.category, "ANIMATION_INVALID")
+        XCTAssertTrue(error.message.contains("fps"))
+    }
+
+    func testValidateLottie_MissingInd_ReturnsAnimationInvalid() throws {
+        let animation = try loadLottie("lottie_missing_ind")
+        let result = LottieValidator.validate(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure")
+            return
+        }
+
+        XCTAssertEqual(error.category, "ANIMATION_INVALID")
+        XCTAssertTrue(error.message.contains("ind"))
+    }
+
+    func testValidateLottie_WithMarkers_ReturnsLottieUnsupported() throws {
+        let animation = try loadLottie("lottie_with_markers")
+        let result = LottieValidator.validate(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure")
+            return
+        }
+
+        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
+        XCTAssertTrue(error.message.contains("markers"))
+    }
+
+    func testValidateLottie_ForbiddenBlendMode_ReturnsLottieUnsupported() throws {
+        let animation = try loadLottie("lottie_forbidden_blend_mode")
+        let result = LottieValidator.validate(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure")
+            return
+        }
+
+        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
+        XCTAssertTrue(error.message.contains("blend mode"))
+    }
+
+    func testValidateLottie_WithMask_Success() throws {
+        let animation = try loadLottie("lottie_with_mask")
+        let result = LottieValidator.validate(animation)
+
+        guard case .success = result else {
+            XCTFail("Expected success")
+            return
+        }
+    }
+
+    // MARK: - Compiler Tests
+
+    func testCompileLottie_ValidImage_Success() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        XCTAssertEqual(sceneIR.version, 1)
+        XCTAssertEqual(sceneIR.canvas.width, 1080)
+        XCTAssertEqual(sceneIR.canvas.height, 1920)
+        XCTAssertEqual(sceneIR.canvas.fps, 30)
+        XCTAssertEqual(sceneIR.canvas.frameCount, 90)
+    }
+
+    func testCompileLottie_NodeIdFormat() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        // Node ID should be l_<ind>
+        XCTAssertTrue(sceneIR.nodes.allSatisfy { $0.id.hasPrefix("l_") })
+        XCTAssertTrue(sceneIR.nodes.contains { $0.id == "l_1" })
+    }
+
+    func testCompileLottie_ParentMapping() throws {
+        let animation = try loadLottie("lottie_with_parent")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        // Find child node (ind=2, parent=1)
+        let childNode = sceneIR.nodes.first { $0.id == "l_2" }
+        XCTAssertNotNil(childNode)
+        XCTAssertEqual(childNode?.parent, "l_1")
+
+        // Find parent node (ind=1, no parent)
+        let parentNode = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(parentNode)
+        XCTAssertNil(parentNode?.parent)
+    }
+
+    func testCompileLottie_TransformConversion() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.ty == .image }
+        XCTAssertNotNil(node?.tr)
+
+        // Position should be preserved
+        XCTAssertEqual(node?.tr?.p?.v, [540, 960])
+
+        // Scale should be converted from percent (100 → 1.0)
+        XCTAssertEqual(node?.tr?.s?.v, [1, 1])
+
+        // Opacity should be converted from percent (100 → 1.0)
+        XCTAssertEqual(node?.tr?.o?.v, 1)
+    }
+
+    func testCompileLottie_ImageResources() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        XCTAssertNotNil(sceneIR.resources?.images)
+        XCTAssertNotNil(sceneIR.resources?.images?["img_001"])
+
+        let imageResource = sceneIR.resources?.images?["img_001"]
+        XCTAssertEqual(imageResource?.w, 500)
+        XCTAssertEqual(imageResource?.h, 500)
+    }
+
+    func testCompileLottie_Timing() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.ty == .image }
+
+        // in/out should be relative to composition start
+        XCTAssertEqual(node?.in, 0)
+        XCTAssertEqual(node?.out, 90)
+    }
+
+    func testCompileLottie_ShapeLayer() throws {
+        let animation = try loadLottie("lottie_shape_layer")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        let shapeNode = sceneIR.nodes.first { $0.ty == .shape }
+        XCTAssertNotNil(shapeNode)
+        XCTAssertNotNil(shapeNode?.payload)
+
+        if case .shape(let payload) = shapeNode?.payload {
+            XCTAssertNotNil(payload.fill)
+        } else {
+            XCTFail("Expected shape payload")
+        }
+    }
+
+    func testCompileLottie_RenderOrder() throws {
+        let animation = try loadLottie("lottie_with_parent")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success")
+            return
+        }
+
+        // Null layers should not be in renderOrder
+        XCTAssertFalse(sceneIR.renderOrder.contains("l_1"))
+
+        // Image layer should be in renderOrder
+        XCTAssertTrue(sceneIR.renderOrder.contains("l_2"))
+    }
+
+    // MARK: - B3: Non-empty Path Tests
+
+    /// B3.1: Test that masks have non-empty path after compilation
+    func testCompileLottie_Masks_PathIsPresent() throws {
+        let animation = try loadLottie("lottie_with_mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find node with masks
+        let nodeWithMasks = sceneIR.nodes.first { $0.masks != nil && !$0.masks!.isEmpty }
+        XCTAssertNotNil(nodeWithMasks, "Should have at least one node with masks")
+
+        guard let masks = nodeWithMasks?.masks else {
+            XCTFail("Masks should not be nil")
+            return
+        }
+
+        // Each mask should have a non-empty path
+        for mask in masks {
+            // Either v (constant) is present and has vertices, or k (keyframes) is non-empty
+            if let pathValue = mask.path.v {
+                XCTAssertFalse(pathValue.p.isEmpty, "Mask path vertices should not be empty")
+            } else if let keyframes = mask.path.k {
+                XCTAssertFalse(keyframes.isEmpty, "Mask path keyframes should not be empty")
+            } else {
+                XCTFail("Mask path should have either v or k")
+            }
+        }
+    }
+
+    /// B3.2: Test that shape layers have non-empty path after compilation
+    func testCompileLottie_ShapeLayer_PathIsPresent() throws {
+        let animation = try loadLottie("lottie_shape_layer")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find shape node
+        let shapeNode = sceneIR.nodes.first { $0.ty == .shape }
+        XCTAssertNotNil(shapeNode, "Should have at least one shape node")
+
+        guard case .shape(let payload) = shapeNode?.payload else {
+            XCTFail("Shape node should have shape payload")
+            return
+        }
+
+        // Path should be present and non-empty
+        XCTAssertNotNil(payload.path, "Shape should have a path")
+
+        if let pathValue = payload.path?.v {
+            XCTAssertFalse(pathValue.p.isEmpty, "Shape path vertices should not be empty")
+            // Rect should have exactly 4 vertices
+            XCTAssertEqual(pathValue.p.count, 4, "Rectangle path should have 4 vertices")
+        } else if let keyframes = payload.path?.k {
+            XCTAssertFalse(keyframes.isEmpty, "Shape path keyframes should not be empty")
+        } else {
+            XCTFail("Shape path should have either v or k")
+        }
+    }
+
+    /// Test that animated mask paths return LOTTIE_UNSUPPORTED error
+    func testCompileLottie_AnimatedMaskPath_ReturnsLottieUnsupported() throws {
+        let animation = try loadLottie("lottie_animated_mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for animated mask path")
+            return
+        }
+
+        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
+        XCTAssertTrue(error.message.contains("animated mask path"))
+    }
+
+    // MARK: - C2: RenderOrder Exact Array Test
+
+    /// C2: Test that renderOrder is exactly as specified per spec
+    /// Lottie layers[0] (top) should be last in renderOrder (front)
+    /// Lottie layers[1] (bottom) should be first in renderOrder (back)
+    func testCompileLottie_RenderOrder_IsSpecOrder() throws {
+        let animation = try loadLottie("lottie_two_images_order")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Lottie has layers in order: ind=1 (top), ind=2 (bottom)
+        // SceneIR renderOrder should be: ["l_2", "l_1"]
+        // l_2 is rendered first (back), l_1 is rendered last (front/top)
+        XCTAssertEqual(sceneIR.renderOrder, ["l_2", "l_1"], "renderOrder must be exact array, not just contains")
+    }
+
+    // MARK: - D2: Start Time Test
+
+    /// D2: Test that st → node.start uses correct formula
+    func testCompileLottie_StartTime_UsesLayerStRelativeToCompIp() throws {
+        let animation = try loadLottie("lottie_with_start_time")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        // st=10, ip(comp)=0 → start = st - ip = 10 - 0 = 10
+        XCTAssertEqual(node?.start, 10, "start should be layer.st - comp.ip")
+    }
+
+    // MARK: - PR#10-fix: Start = nil when st absent
+
+    /// PR#10-fix blocker 4: When layer.st is absent, node.start should be nil (not 0)
+    func testCompileLottie_StartTime_NilWhenStAbsent() throws {
+        let animation = try loadLottie("lottie_valid_image")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        // No st in fixture → start should be nil
+        XCTAssertNil(node?.start, "start should be nil when layer.st is absent")
+    }
+
+    // MARK: - PR#10-fix: TrackMatte Adjacency Tests
+
+    /// PR#10-fix blocker 3: Matte layer must be in renderOrder and immediately precede base node
+    func testCompileLottie_TrackMatte_MatteAdjacency() throws {
+        let animation = try loadLottie("lottie_with_track_matte")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find base node with matte
+        let baseNode = sceneIR.nodes.first { $0.id == "l_2" }
+        XCTAssertNotNil(baseNode, "Should find base node l_2")
+        XCTAssertNotNil(baseNode?.matte, "Base node should have matte")
+        XCTAssertEqual(baseNode?.matte?.ref, "l_1", "Matte ref should point to l_1")
+
+        // Matte layer (null) must be in renderOrder
+        XCTAssertTrue(sceneIR.renderOrder.contains("l_1"), "Matte layer must be in renderOrder even if null")
+
+        // Adjacency: matte must immediately precede base in renderOrder
+        if let matteIndex = sceneIR.renderOrder.firstIndex(of: "l_1"),
+           let baseIndex = sceneIR.renderOrder.firstIndex(of: "l_2") {
+            XCTAssertEqual(matteIndex + 1, baseIndex, "Matte must immediately precede base in renderOrder")
+        } else {
+            XCTFail("Both matte and base should be in renderOrder")
+        }
+    }
+
+    // MARK: - PR#10-fix: Animated Shape Path Error Test
+
+    /// PR#10-fix blocker 5: Animated shape path should return LOTTIE_UNSUPPORTED error
+    func testCompileLottie_AnimatedShapePath_ReturnsLottieUnsupported() throws {
+        let animation = try loadLottie("lottie_animated_shape")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for animated shape path")
+            return
+        }
+
+        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
+        XCTAssertTrue(error.message.contains("animated shape path"))
+    }
+
+    // MARK: - PR#10-fix: Missing Asset Dimensions Test
+
+    /// PR#10-fix blocker 2b: Image asset without w/h should return RESOURCE_INVALID
+    func testValidateLottie_MissingAssetDimensions_ReturnsResourceInvalid() throws {
+        let animation = try loadLottie("lottie_missing_asset_dims")
+        let result = LottieValidator.validate(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for missing asset dimensions")
+            return
+        }
+
+        XCTAssertEqual(error.category, "RESOURCE_INVALID")
+        XCTAssertTrue(error.message.contains("dimensions") || error.message.contains("invalid"))
+    }
+}

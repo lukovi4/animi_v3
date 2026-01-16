@@ -1,0 +1,25 @@
+{
+  "v": "5.7.4",
+  "fr": 30,
+  "ip": 0,
+  "op": 90,
+  "w": 1080,
+  "h": 1920,
+  "nm": "Animation With Markers",
+  "layers": [
+    {
+      "ty": 3,
+      "ind": 1,
+      "nm": "Null Layer",
+      "ip": 0,
+      "op": 90
+    }
+  ],
+  "markers": [
+    {
+      "cm": "chapter1",
+      "tm": 0,
+      "dr": 30
+    }
+  ]
+}

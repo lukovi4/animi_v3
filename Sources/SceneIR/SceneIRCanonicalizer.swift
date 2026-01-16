@@ -35,6 +35,7 @@ public enum SceneIRCanonicalizer {
     private static func canonicalizeNode(_ node: SceneIRNode) -> SceneIRNode {
         let canonicalizedTr = node.tr.map { canonicalizeTransform($0) }
         let canonicalizedPayload = node.payload.map { canonicalizePayload($0) }
+        let canonicalizedMasks = node.masks.map { canonicalizeMasks($0) }
 
         return SceneIRNode(
             id: node.id,
@@ -46,8 +47,22 @@ public enum SceneIRCanonicalizer {
             out: node.out,
             start: node.start,
             payload: canonicalizedPayload,
+            masks: canonicalizedMasks,
+            matte: node.matte,
             ext: node.ext
         )
+    }
+
+    // MARK: - Masks Canonicalization
+
+    private static func canonicalizeMasks(_ masks: [Mask]) -> [Mask] {
+        masks.map { mask in
+            Mask(
+                op: mask.op,
+                path: canonicalizeTrackPath(mask.path),
+                inv: mask.inv
+            )
+        }
     }
 
     // MARK: - Payload Canonicalization

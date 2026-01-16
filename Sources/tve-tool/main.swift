@@ -2,6 +2,7 @@ import Foundation
 import CoreTypes
 import Importer
 import SceneIR
+import LottieImport
 import TVEToolCore
 
 /// CLI entry point for tve-tool.
@@ -65,6 +66,25 @@ struct TVETool {
                 exit(1)
             }
 
+        case "validate-lottie":
+            guard args.count >= 3 else {
+                printError("validate-lottie requires a path argument")
+                printUsage()
+                exit(1)
+            }
+            let path = args[2]
+            validateLottie(at: path)
+
+        case "compile-lottie":
+            guard args.count >= 4 else {
+                printError("compile-lottie requires input and output path arguments")
+                printUsage()
+                exit(1)
+            }
+            let inputPath = args[2]
+            let outputPath = args[3]
+            compileLottie(input: inputPath, output: outputPath)
+
         case "help", "--help", "-h":
             printUsage()
             exit(0)
@@ -100,6 +120,97 @@ struct TVETool {
             exit(1)
         } catch {
             printError("TEMPLATE_INVALID: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    // MARK: - Lottie Commands
+
+    static func validateLottie(at path: String) {
+        let url = URL(fileURLWithPath: path)
+
+        // Read file
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            printError("ANIMATION_INVALID: failed to read file: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Parse Lottie
+        let animation: LottieAnimation
+        do {
+            let decoder = JSONDecoder()
+            animation = try decoder.decode(LottieAnimation.self, from: data)
+        } catch {
+            printError("ANIMATION_INVALID: failed to parse lottie: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Validate
+        let result = LottieValidator.validate(animation)
+        switch result {
+        case .success:
+            print("OK")
+            exit(0)
+        case .failure(let error):
+            printError("\(error.category): \(error.message)")
+            exit(1)
+        }
+    }
+
+    static func compileLottie(input inputPath: String, output outputPath: String) {
+        let inputURL = URL(fileURLWithPath: inputPath)
+        let outputURL = URL(fileURLWithPath: outputPath)
+
+        // Read file
+        let data: Data
+        do {
+            data = try Data(contentsOf: inputURL)
+        } catch {
+            printError("ANIMATION_INVALID: failed to read file: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Parse Lottie
+        let animation: LottieAnimation
+        do {
+            let decoder = JSONDecoder()
+            animation = try decoder.decode(LottieAnimation.self, from: data)
+        } catch {
+            printError("ANIMATION_INVALID: failed to parse lottie: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Validate first
+        let validationResult = LottieValidator.validate(animation)
+        switch validationResult {
+        case .success:
+            break
+        case .failure(let error):
+            printError("\(error.category): \(error.message)")
+            exit(1)
+        }
+
+        // Compile to SceneIR
+        let compileResult = LottieToSceneIRCompiler.compile(animation)
+        switch compileResult {
+        case .success(let sceneIR):
+            // Write output
+            do {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let outputData = try encoder.encode(sceneIR)
+                try outputData.write(to: outputURL)
+                print("OK")
+                exit(0)
+            } catch {
+                printError("COMPILE_FAILED: failed to write output: \(error.localizedDescription)")
+                exit(1)
+            }
+        case .failure(let error):
+            printError("\(error.category): \(error.message)")
             exit(1)
         }
     }
@@ -244,8 +355,10 @@ struct TVETool {
         Commands:
           validate-template <path>              Validate a template.json file
           validate-sceneir <path>               Validate a sceneir.json file
+          validate-lottie <path>                Validate a Lottie JSON file
           canonicalize-sceneir <in> <out>       Canonicalize a sceneir.json file
           compile-template <in> <out> [opts]    Compile template to sceneir
+          compile-lottie <in> <out>             Compile Lottie JSON to sceneir
           help                                  Show this help message
 
         compile-template options:
@@ -255,8 +368,10 @@ struct TVETool {
         Examples:
           tve-tool validate-template /path/to/template.json
           tve-tool validate-sceneir /path/to/sceneir.json
+          tve-tool validate-lottie /path/to/animation.json
           tve-tool canonicalize-sceneir input.json output.json
           tve-tool compile-template template.json sceneir.json --scene scene1
+          tve-tool compile-lottie animation.json sceneir.json
         """)
     }
 
