@@ -548,4 +548,39 @@ final class LottieImportTests: XCTestCase {
         XCTAssertEqual(firstKeyframe.v[0], 1, accuracy: 0.001, "Keyframe X should be 1")
         XCTAssertEqual(firstKeyframe.v[1], 2, accuracy: 0.001, "Keyframe Y should be 2 (Z dropped)")
     }
+
+    // MARK: - PR#15: Layer Out Clamp Tests
+
+    /// PR#15: Layer out exceeding comp.op should be clamped to frameCount
+    func testCompileLottie_LayerOutExceedsComp_ClampedToFrameCount() throws {
+        let animation = try loadLottie("lottie_layer_out_exceeds_comp")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let node = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(node, "Should find node l_1")
+
+        // comp: ip=0, op=10 → frameCount=10
+        // layer: ip=0, op=12 → rawOut=12, clampedOut=min(max(12,0),10)=10
+        XCTAssertEqual(node?.out, 10, "Layer out should be clamped to frameCount (10)")
+        XCTAssertEqual(node?.in, 0, "Layer in should remain 0")
+    }
+
+    /// PR#15: Layer out clamping resulting in non-positive duration should return ANIMATION_INVALID
+    func testCompileLottie_LayerOutClampToError_ReturnsAnimationInvalid() throws {
+        let animation = try loadLottie("lottie_layer_out_clamps_to_error")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for layer with non-positive duration after clamp")
+            return
+        }
+
+        XCTAssertEqual(error.category, "ANIMATION_INVALID")
+        XCTAssertTrue(error.message.contains("non-positive duration"))
+    }
 }

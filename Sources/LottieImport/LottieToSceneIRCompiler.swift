@@ -113,8 +113,20 @@ public enum LottieToSceneIRCompiler {
             start = nil
         }
 
+        // PR#15: Clamp layer out to frameCount
+        // Lottie allows layer.op > composition.op, meaning "show until end of timeline"
+        // SceneIR requires out <= frameCount, so we clamp it
+        let frameCount = Int(animation.op - animation.ip)
         let inFrame = Int(layer.ip - animation.ip)
-        let outFrame = Int(layer.op - animation.ip)
+        let rawOut = Int(layer.op - animation.ip)
+        let outFrame = min(max(rawOut, 0), frameCount)
+
+        // PR#15: Check for non-positive duration after clamp
+        if outFrame <= inFrame {
+            return .failure(.animationInvalid(
+                message: "lottie: layer '\(nodeId)' has non-positive duration after out clamp (in=\(inFrame), out=\(outFrame), frameCount=\(frameCount))"
+            ))
+        }
 
         // Build transform
         let transform: NodeTransform?

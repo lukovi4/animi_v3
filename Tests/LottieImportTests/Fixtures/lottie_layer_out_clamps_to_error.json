@@ -1,0 +1,32 @@
+{
+  "v": "5.7.4",
+  "fr": 30,
+  "ip": 0,
+  "op": 10,
+  "w": 100,
+  "h": 100,
+  "nm": "Test Out Clamp Error",
+  "layers": [
+    {
+      "ty": 2,
+      "ind": 1,
+      "nm": "Layer with in >= clamped out",
+      "ip": 10,
+      "op": 12,
+      "refId": "img_001",
+      "ks": {
+        "p": { "a": 0, "k": [50, 50] },
+        "s": { "a": 0, "k": [100, 100] }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "img_001",
+      "w": 100,
+      "h": 100,
+      "u": "",
+      "p": "test.png"
+    }
+  ]
+}

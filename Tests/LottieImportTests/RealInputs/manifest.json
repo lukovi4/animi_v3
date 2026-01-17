@@ -7,8 +7,8 @@
         },
         {
             "file": "real_4.json",
-            "expect": "FAIL",
-            "note": "Layer l_2 has out=330 exceeding frameCount=300 (SceneIR validation)"
+            "expect": "PASS",
+            "note": "PR#15: Layer out is now clamped to frameCount (was FAIL before clamp fix)"
         }
     ]
 }
