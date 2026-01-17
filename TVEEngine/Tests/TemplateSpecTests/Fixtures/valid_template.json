@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "test-template-001",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-1",
+      "durationFrames": 300,
+      "background": {
+        "id": "bg",
+        "z": 0,
+        "default": {
+          "type": "color",
+          "color": [1, 1, 1, 1]
+        },
+        "content": {
+          "allowed": ["photo", "video", "color"],
+          "fit": "cover"
+        },
+        "audio": {
+          "enabled": false
+        }
+      },
+      "mediaBlocks": [
+        {
+          "id": "m1",
+          "z": 10,
+          "opacity": 1,
+          "slotRect": {
+            "x": 90,
+            "y": 510,
+            "w": 900,
+            "h": 900
+          },
+          "content": {
+            "allowed": ["photo", "video"],
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "m2",
+          "z": 20,
+          "slotRect": {
+            "x": 100,
+            "y": 100,
+            "w": 400,
+            "h": 400
+          },
+          "content": {
+            "allowed": ["photo"],
+            "fit": "contain"
+          }
+        }
+      ],
+      "animationConfigurations": [
+        {
+          "id": "variant-0",
+          "label": "Default",
+          "blocks": [
+            { "blockId": "m1", "animationId": "anim-m1-v0" },
+            { "blockId": "m2", "animationId": "anim-m2-v0" }
+          ]
+        },
+        {
+          "id": "variant-1",
+          "label": "Alternative",
+          "blocks": [
+            { "blockId": "m1", "animationId": "anim-m1-v1" },
+            { "blockId": "m2", "animationId": "anim-m2-v1" }
+          ]
+        }
+      ],
+      "selectedAnimationConfiguration": "variant-0",
+      "resources": {
+        "animations": {
+          "anim-m1-v0": "anim-m1-v0.json",
+          "anim-m2-v0": "anim-m2-v0.json",
+          "anim-m1-v1": "anim-m1-v1.json",
+          "anim-m2-v1": "anim-m2-v1.json"
+        }
+      }
+    }
+  ]
+}

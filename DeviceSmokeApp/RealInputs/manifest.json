@@ -1,0 +1,14 @@
+{
+    "inputs": [
+        {
+            "file": "minimal_pass.json",
+            "expect": "PASS",
+            "note": "Minimal valid Lottie with single image layer"
+        },
+        {
+            "file": "real_4.json",
+            "expect": "PASS",
+            "note": "PR#15: Layer out is now clamped to frameCount (was FAIL before clamp fix)"
+        }
+    ]
+}

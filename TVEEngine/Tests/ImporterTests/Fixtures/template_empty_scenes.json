@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "test-empty-scenes",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": []
+}

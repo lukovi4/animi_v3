@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "requires": ["core.v1"],
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "frameCount": 300
+  },
+  "nodes": [
+    {
+      "id": "root",
+      "ty": "group",
+      "in": 0,
+      "out": 300
+    },
+    {
+      "id": "layer-1",
+      "ty": "null",
+      "parent": "root",
+      "in": 0,
+      "out": 300
+    },
+    {
+      "id": "image-1",
+      "ty": "image",
+      "parent": "layer-1",
+      "res": "img_001",
+      "in": 0,
+      "out": 300,
+      "tr": {
+        "p": { "t": "vec2", "v": [540, 960] },
+        "s": { "t": "vec2", "v": [1, 1] },
+        "r": { "t": "float", "v": 0 },
+        "o": { "t": "float", "v": 1 }
+      }
+    }
+  ],
+  "renderOrder": ["root", "layer-1", "image-1"],
+  "resources": {
+    "images": {
+      "img_001": {
+        "w": 1080,
+        "h": 1920,
+        "uri": "bundle://images/bg.png",
+        "cs": "srgb",
+        "alpha": "straight"
+      }
+    }
+  }
+}

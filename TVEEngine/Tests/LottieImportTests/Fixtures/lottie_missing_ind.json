@@ -1,0 +1,17 @@
+{
+  "v": "5.7.4",
+  "fr": 30,
+  "ip": 0,
+  "op": 90,
+  "w": 1080,
+  "h": 1920,
+  "nm": "Missing Ind Animation",
+  "layers": [
+    {
+      "ty": 3,
+      "nm": "Layer Without Ind",
+      "ip": 0,
+      "op": 90
+    }
+  ]
+}

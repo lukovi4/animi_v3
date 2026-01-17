@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "test-z-order",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-1",
+      "durationFrames": 300,
+      "background": {
+        "id": "bg",
+        "z": 0,
+        "default": {
+          "type": "color",
+          "color": [1, 1, 1, 1]
+        },
+        "content": {
+          "allowed": ["color"],
+          "fit": "cover"
+        },
+        "audio": {
+          "enabled": false
+        }
+      },
+      "mediaBlocks": [
+        {
+          "id": "block-high",
+          "z": 20,
+          "slotRect": {
+            "x": 0,
+            "y": 0,
+            "w": 100,
+            "h": 100
+          },
+          "content": {
+            "allowed": ["photo"],
+            "fit": "cover"
+          }
+        },
+        {
+          "id": "block-low",
+          "z": 10,
+          "slotRect": {
+            "x": 100,
+            "y": 100,
+            "w": 200,
+            "h": 200
+          },
+          "content": {
+            "allowed": ["photo"],
+            "fit": "cover"
+          }
+        }
+      ],
+      "animationConfigurations": [
+        {
+          "id": "default",
+          "label": "Default",
+          "blocks": [
+            { "blockId": "block-high", "animationId": "anim-high" },
+            { "blockId": "block-low", "animationId": "anim-low" }
+          ]
+        }
+      ],
+      "selectedAnimationConfiguration": "default",
+      "resources": {
+        "animations": {
+          "anim-high": "anim-high.json",
+          "anim-low": "anim-low.json"
+        }
+      }
+    }
+  ]
+}

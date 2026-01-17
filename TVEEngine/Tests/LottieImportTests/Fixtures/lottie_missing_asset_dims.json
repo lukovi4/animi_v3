@@ -1,0 +1,25 @@
+{
+  "v": "5.7.4",
+  "fr": 30,
+  "ip": 0,
+  "op": 90,
+  "w": 1080,
+  "h": 1920,
+  "nm": "Missing Asset Dimensions Test",
+  "layers": [
+    {
+      "ty": 2,
+      "ind": 1,
+      "nm": "Image Layer",
+      "ip": 0,
+      "op": 90,
+      "refId": "img_no_dims"
+    }
+  ],
+  "assets": [
+    {
+      "id": "img_no_dims",
+      "p": "test.png"
+    }
+  ]
+}
