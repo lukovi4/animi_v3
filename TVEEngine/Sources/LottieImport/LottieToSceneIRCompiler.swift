@@ -139,7 +139,7 @@ public enum LottieToSceneIRCompiler {
 
         // Build masks
         let masks: [Mask]?
-        switch buildMasks(layer.masksProperties) {
+        switch buildMasks(layer.masksProperties, ip: animation.ip, frameCount: frameCount) {
         case .success(let m):
             masks = m
         case .failure(let error):
@@ -456,12 +456,12 @@ public enum LottieToSceneIRCompiler {
 
     // MARK: - Masks
 
-    private static func buildMasks(_ lottieMasks: [LottieMask]?) -> Result<[Mask]?, ImportError> {
+    private static func buildMasks(_ lottieMasks: [LottieMask]?, ip: Float, frameCount: Int) -> Result<[Mask]?, ImportError> {
         guard let masks = lottieMasks, !masks.isEmpty else { return .success(nil) }
 
         var result: [Mask] = []
         for mask in masks {
-            switch buildMaskPath(mask.pt) {
+            switch buildMaskPath(mask.pt, ip: ip, frameCount: frameCount) {
             case .success(let path):
                 guard let path = path else { continue }
 
@@ -482,7 +482,7 @@ public enum LottieToSceneIRCompiler {
         return .success(result.isEmpty ? nil : result)
     }
 
-    private static func buildMaskPath(_ property: LottieAnimatedProperty?) -> Result<TrackPath?, ImportError> {
+    private static func buildMaskPath(_ property: LottieAnimatedProperty?, ip: Float, frameCount: Int) -> Result<TrackPath?, ImportError> {
         guard let prop = property, let value = prop.k else { return .success(nil) }
 
         // PR#18: Support animated mask paths
@@ -498,8 +498,11 @@ public enum LottieToSceneIRCompiler {
             var referenceVertexCount: Int?
 
             for (index, kf) in keyframes.enumerated() {
+                // PR#18-fixup: Missing shape data is an error, not skippable
                 guard let shapeData = kf.s?.asShape else {
-                    continue // Skip keyframes without shape data
+                    return .failure(.animationInvalid(
+                        message: "lottie: animated mask path keyframe \(index) missing shape data"
+                    ))
                 }
 
                 guard let vertices = shapeData.v, !vertices.isEmpty else {
@@ -519,6 +522,18 @@ public enum LottieToSceneIRCompiler {
                     referenceVertexCount = vertices.count
                 }
 
+                // PR#18-fixup: Validate i/o tangent counts if present
+                if let inTangents = shapeData.i, inTangents.count != vertices.count {
+                    return .failure(.lottieUnsupported(
+                        message: "lottie: mask path topology mismatch: i.count (\(inTangents.count)) != v.count (\(vertices.count))"
+                    ))
+                }
+                if let outTangents = shapeData.o, outTangents.count != vertices.count {
+                    return .failure(.lottieUnsupported(
+                        message: "lottie: mask path topology mismatch: o.count (\(outTangents.count)) != v.count (\(vertices.count))"
+                    ))
+                }
+
                 let pathValue = PathValue(
                     c: shapeData.c ?? false,
                     p: vertices,
@@ -526,7 +541,9 @@ public enum LottieToSceneIRCompiler {
                     o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
                 )
 
-                let frame = Int(kf.t ?? 0)
+                // PR#19: Convert frame from Lottie timeline to scene timeline with clamp to [0, frameCount]
+                let raw = Int((kf.t ?? 0) - ip)
+                let frame = min(max(raw, 0), frameCount)
                 let easing = buildEasing(kf.i, kf.o)
                 let hold = kf.h == 1 ? true : nil
 
@@ -539,7 +556,14 @@ public enum LottieToSceneIRCompiler {
                 ))
             }
 
-            return .success(TrackPath(t: "path", v: nil, k: sceneKeyframes))
+            // PR#19: Dedup - if multiple keyframes map to same frame after clamp, last wins
+            var dedupDict: [Int: KeyframePath] = [:]
+            for kf in sceneKeyframes {
+                dedupDict[kf.f] = kf  // overwrite = last wins
+            }
+            let sortedUnique = dedupDict.values.sorted { $0.f < $1.f }
+
+            return .success(TrackPath(t: "path", v: nil, k: sortedUnique))
         }
 
         // Constant path - parse shape data

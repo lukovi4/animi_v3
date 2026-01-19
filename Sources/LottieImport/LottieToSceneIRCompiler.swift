@@ -139,7 +139,7 @@ public enum LottieToSceneIRCompiler {
 
         // Build masks
         let masks: [Mask]?
-        switch buildMasks(layer.masksProperties, ip: animation.ip) {
+        switch buildMasks(layer.masksProperties, ip: animation.ip, frameCount: frameCount) {
         case .success(let m):
             masks = m
         case .failure(let error):
@@ -456,12 +456,12 @@ public enum LottieToSceneIRCompiler {
 
     // MARK: - Masks
 
-    private static func buildMasks(_ lottieMasks: [LottieMask]?, ip: Float) -> Result<[Mask]?, ImportError> {
+    private static func buildMasks(_ lottieMasks: [LottieMask]?, ip: Float, frameCount: Int) -> Result<[Mask]?, ImportError> {
         guard let masks = lottieMasks, !masks.isEmpty else { return .success(nil) }
 
         var result: [Mask] = []
         for mask in masks {
-            switch buildMaskPath(mask.pt, ip: ip) {
+            switch buildMaskPath(mask.pt, ip: ip, frameCount: frameCount) {
             case .success(let path):
                 guard let path = path else { continue }
 
@@ -482,7 +482,7 @@ public enum LottieToSceneIRCompiler {
         return .success(result.isEmpty ? nil : result)
     }
 
-    private static func buildMaskPath(_ property: LottieAnimatedProperty?, ip: Float) -> Result<TrackPath?, ImportError> {
+    private static func buildMaskPath(_ property: LottieAnimatedProperty?, ip: Float, frameCount: Int) -> Result<TrackPath?, ImportError> {
         guard let prop = property, let value = prop.k else { return .success(nil) }
 
         // PR#18: Support animated mask paths
@@ -541,8 +541,9 @@ public enum LottieToSceneIRCompiler {
                     o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
                 )
 
-                // PR#18-fixup: Convert frame from Lottie timeline to scene timeline
-                let frame = max(0, Int((kf.t ?? 0) - ip))
+                // PR#19: Convert frame from Lottie timeline to scene timeline with clamp to [0, frameCount]
+                let raw = Int((kf.t ?? 0) - ip)
+                let frame = min(max(raw, 0), frameCount)
                 let easing = buildEasing(kf.i, kf.o)
                 let hold = kf.h == 1 ? true : nil
 
@@ -555,7 +556,14 @@ public enum LottieToSceneIRCompiler {
                 ))
             }
 
-            return .success(TrackPath(t: "path", v: nil, k: sceneKeyframes))
+            // PR#19: Dedup - if multiple keyframes map to same frame after clamp, last wins
+            var dedupDict: [Int: KeyframePath] = [:]
+            for kf in sceneKeyframes {
+                dedupDict[kf.f] = kf  // overwrite = last wins
+            }
+            let sortedUnique = dedupDict.values.sorted { $0.f < $1.f }
+
+            return .success(TrackPath(t: "path", v: nil, k: sortedUnique))
         }
 
         // Constant path - parse shape data

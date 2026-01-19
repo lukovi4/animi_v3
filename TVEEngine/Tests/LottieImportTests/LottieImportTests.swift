@@ -366,6 +366,91 @@ final class LottieImportTests: XCTestCase {
         XCTAssertEqual(mask.path.k?.count, 2, "Should have 2 keyframes (from fixture)")
     }
 
+    // MARK: - PR#19: Frame Clamp + Dedup Tests
+
+    /// PR#19: Test that keyframe t > op is clamped to frameCount
+    func testCompileLottie_AnimatedMaskPath_FrameClampedAboveFrameCount() throws {
+        let animation = try loadLottie("lottie_animated_mask_t_after_op")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+        XCTAssertEqual(mask?.path.k?.count, 2, "Should have 2 keyframes")
+
+        // ip=0, op=60 → frameCount=60
+        // t=0 → f=0, t=100 → f=60 (clamped)
+        XCTAssertEqual(mask?.path.k?[0].f, 0, "First keyframe should be at frame 0")
+        XCTAssertEqual(mask?.path.k?[1].f, 60, "Second keyframe should be clamped to frameCount=60")
+    }
+
+    /// PR#19: Test that keyframes t < ip are clamped to 0 and deduped
+    func testCompileLottie_AnimatedMaskPath_FrameClampedBelowZero() throws {
+        let animation = try loadLottie("lottie_animated_mask_t_before_ip")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+
+        // ip=10, op=70 → frameCount=60
+        // t=5 → raw=-5 → f=0, t=10 → raw=0 → f=0
+        // Both clamp to 0 → dedup leaves 1 keyframe (last wins)
+        XCTAssertEqual(mask?.path.k?.count, 1, "Should have 1 keyframe after dedup")
+        XCTAssertEqual(mask?.path.k?[0].f, 0, "Keyframe should be at frame 0")
+    }
+
+    /// PR#19: Test that duplicate frames after clamp keep the last keyframe
+    func testCompileLottie_AnimatedMaskPath_DedupKeepsLastKeyframe() throws {
+        let animation = try loadLottie("lottie_animated_mask_duplicate_after_clamp")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+
+        // ip=0, op=60 → frameCount=60
+        // t=100 → f=60, t=120 → f=60
+        // Both clamp to 60 → dedup leaves 1 keyframe (last wins)
+        XCTAssertEqual(mask?.path.k?.count, 1, "Should have 1 keyframe after dedup")
+        XCTAssertEqual(mask?.path.k?[0].f, 60, "Keyframe should be at frame 60")
+
+        // Verify it's the second keyframe's shape (v[0] = [50,50])
+        XCTAssertEqual(mask?.path.k?[0].v.p[0], [50, 50], "Should have second keyframe's shape (last wins)")
+    }
+
+    /// PR#19: Test that hold keyframes preserve h=true
+    func testCompileLottie_AnimatedMaskPath_HoldKeyframePreserved() throws {
+        let animation = try loadLottie("lottie_animated_mask_hold_keyframe")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+        XCTAssertEqual(mask?.path.k?.count, 2, "Should have 2 keyframes")
+
+        // First keyframe has h=1 → should become h=true
+        XCTAssertEqual(mask?.path.k?[0].h, true, "First keyframe should have h=true (hold)")
+        // Second keyframe has no h → should be nil
+        XCTAssertNil(mask?.path.k?[1].h, "Second keyframe should have h=nil")
+    }
+
     // MARK: - C2: RenderOrder Exact Array Test
 
     /// C2: Test that renderOrder is exactly as specified per spec
