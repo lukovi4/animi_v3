@@ -47,10 +47,13 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
         let mbNodes = sceneIR.nodes.filter { $0.id.hasPrefix("mb_") }
         XCTAssertEqual(mbNodes.count, 2) // block-high and block-low
 
-        // Check renderOrder contains root and all mb_*
-        XCTAssertTrue(sceneIR.renderOrder.contains("root"))
-        XCTAssertTrue(sceneIR.renderOrder.contains("mb_block-high"))
-        XCTAssertTrue(sceneIR.renderOrder.contains("mb_block-low"))
+        // PR#22-fixup: Check renderOrder contains only renderable nodes (img_*)
+        // NOT root or mb_* (they are non-renderable containers)
+        XCTAssertFalse(sceneIR.renderOrder.contains("root"), "root should NOT be in renderOrder")
+        XCTAssertFalse(sceneIR.renderOrder.contains("mb_block-high"), "mb_* should NOT be in renderOrder")
+        XCTAssertFalse(sceneIR.renderOrder.contains("mb_block-low"), "mb_* should NOT be in renderOrder")
+        XCTAssertTrue(sceneIR.renderOrder.contains("img_block-high"), "img_* should be in renderOrder")
+        XCTAssertTrue(sceneIR.renderOrder.contains("img_block-low"), "img_* should be in renderOrder")
     }
 
     func testCompileTemplateToSceneIR_RenderOrderByZ() throws {
@@ -58,11 +61,11 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
 
         let sceneIR = try TemplateImporter.compileSceneIR(from: data)
 
-        // renderOrder should be: root, mb_block-low (z=10), mb_block-high (z=20)
-        XCTAssertEqual(sceneIR.renderOrder.count, 3)
-        XCTAssertEqual(sceneIR.renderOrder[0], "root")
-        XCTAssertEqual(sceneIR.renderOrder[1], "mb_block-low")  // z=10 comes first
-        XCTAssertEqual(sceneIR.renderOrder[2], "mb_block-high") // z=20 comes second
+        // PR#22-fixup: renderOrder should be: img_block-low (z=10), img_block-high (z=20)
+        // Only renderable nodes, sorted by z
+        XCTAssertEqual(sceneIR.renderOrder.count, 2)
+        XCTAssertEqual(sceneIR.renderOrder[0], "img_block-low")  // z=10 comes first
+        XCTAssertEqual(sceneIR.renderOrder[1], "img_block-high") // z=20 comes second
     }
 
     func testCompileTemplateToSceneIR_SceneNotFound() throws {
@@ -586,5 +589,109 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
         case .failure(let error):
             XCTFail("SceneIR should pass validation for durationFrames=1: \(error.category): \(error.message)")
         }
+    }
+
+    // MARK: - PR#22-fixup: RenderOrder Tests
+
+    func testRenderOrder_ContainsRenderableNodesOnly() throws {
+        // PR#22-fixup MUST-1: renderOrder should contain ONLY renderable nodes
+        // root (group) and mb_* (null) should NOT be in renderOrder
+        let data = try loadFixture("template_z_order")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Verify no non-renderable nodes in renderOrder
+        for nodeId in sceneIR.renderOrder {
+            let node = sceneIR.nodes.first { $0.id == nodeId }
+            XCTAssertNotNil(node, "Node \(nodeId) in renderOrder should exist")
+            XCTAssertTrue(
+                node!.ty.isRenderable,
+                "Node \(nodeId) in renderOrder should be renderable, got ty: \(node!.ty)"
+            )
+        }
+
+        // Verify root and mb_* are NOT in renderOrder
+        XCTAssertFalse(sceneIR.renderOrder.contains("root"), "root (group) should NOT be in renderOrder")
+        XCTAssertFalse(sceneIR.renderOrder.contains("mb_block-low"), "mb_* (null) should NOT be in renderOrder")
+        XCTAssertFalse(sceneIR.renderOrder.contains("mb_block-high"), "mb_* (null) should NOT be in renderOrder")
+    }
+
+    func testRenderOrder_IncludesImgAndPrecompForMediaBlock() throws {
+        // PR#22-fixup MUST-2: renderOrder should include img_* and pc_* (if exists)
+        // Using template_single_frame which has block-1 with anim-1 binding
+        let data = try loadFixture("template_single_frame")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Create fake compiled animation matching the fixture's anim-1
+        let fakeAnimSceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 1080, height: 1920, fps: 30, frameCount: 1),
+            nodes: [],
+            renderOrder: [],
+            resources: nil
+        )
+
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: ["anim-1": fakeAnimSceneIR]
+        )
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Compile should succeed")
+            return
+        }
+
+        // Verify img_block-1 is in renderOrder
+        XCTAssertTrue(
+            sceneIR.renderOrder.contains("img_block-1"),
+            "img_block-1 should be in renderOrder"
+        )
+
+        // Verify pc_block-1 is in renderOrder (since we provided compiled animation)
+        XCTAssertTrue(
+            sceneIR.renderOrder.contains("pc_block-1"),
+            "pc_block-1 should be in renderOrder when animation is compiled"
+        )
+    }
+
+    func testRenderOrder_OrderWithinBlock_ImgBeforePrecomp() throws {
+        // PR#22-fixup MUST-2: Within each block, img_* should come before pc_*
+        // Using template_single_frame which has block-1 with anim-1 binding
+        let data = try loadFixture("template_single_frame")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Create fake compiled animation matching the fixture's anim-1
+        let fakeAnimSceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 1080, height: 1920, fps: 30, frameCount: 1),
+            nodes: [],
+            renderOrder: [],
+            resources: nil
+        )
+
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: ["anim-1": fakeAnimSceneIR]
+        )
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Compile should succeed")
+            return
+        }
+
+        // Find indices
+        guard let imgIndex = sceneIR.renderOrder.firstIndex(of: "img_block-1"),
+              let pcIndex = sceneIR.renderOrder.firstIndex(of: "pc_block-1") else {
+            XCTFail("Both img_block-1 and pc_block-1 should be in renderOrder")
+            return
+        }
+
+        // img should come before pc
+        XCTAssertLessThan(
+            imgIndex, pcIndex,
+            "img_block-1 (index \(imgIndex)) should come before pc_block-1 (index \(pcIndex))"
+        )
     }
 }

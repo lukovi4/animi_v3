@@ -10,6 +10,7 @@
 		5C076FFF2F1ADA12007AB1E6 /* CoreTypes in Frameworks */ = {isa = PBXBuildFile; productRef = 5C076FFE2F1ADA12007AB1E6 /* CoreTypes */; };
 		5C0770012F1ADA12007AB1E6 /* LottieImport in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0770002F1ADA12007AB1E6 /* LottieImport */; };
 		5C0770032F1ADA12007AB1E6 /* SceneIR in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0770022F1ADA12007AB1E6 /* SceneIR */; };
+		5C0770392F1E76D1007AB1E6 /* Importer in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0770382F1E76D1007AB1E6 /* Importer */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -52,11 +53,25 @@
 		5C46886D2F176CF300DA3000 /* animiUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = animiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		5C0770362F1E7663007AB1E6 /* Exceptions for "DeviceSmokeApp" folder in "animi" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				RealTemplates,
+			);
+			target = 5C4688552F176CF100DA3000 /* animi */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		5C076FD02F1AD871007AB1E6 /* DeviceSmokeApp */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5C0770362F1E7663007AB1E6 /* Exceptions for "DeviceSmokeApp" folder in "animi" target */,
+			);
 			explicitFolders = (
 				RealInputs,
+				RealTemplates,
 			);
 			path = DeviceSmokeApp;
 			sourceTree = "<group>";
@@ -95,6 +110,7 @@
 			files = (
 				5C0770032F1ADA12007AB1E6 /* SceneIR in Frameworks */,
 				5C0770012F1ADA12007AB1E6 /* LottieImport in Frameworks */,
+				5C0770392F1E76D1007AB1E6 /* Importer in Frameworks */,
 				5C076FFF2F1ADA12007AB1E6 /* CoreTypes in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -137,6 +153,13 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		5C0770372F1E76D1007AB1E6 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		5C46884D2F176CF100DA3000 = {
 			isa = PBXGroup;
 			children = (
@@ -146,6 +169,7 @@
 				5C076FD02F1AD871007AB1E6 /* DeviceSmokeApp */,
 				5C076FDE2F1AD873007AB1E6 /* DeviceSmokeAppTests */,
 				5C076FE82F1AD873007AB1E6 /* DeviceSmokeAppUITests */,
+				5C0770372F1E76D1007AB1E6 /* Frameworks */,
 				5C4688572F176CF100DA3000 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -186,6 +210,7 @@
 				5C076FFE2F1ADA12007AB1E6 /* CoreTypes */,
 				5C0770002F1ADA12007AB1E6 /* LottieImport */,
 				5C0770022F1ADA12007AB1E6 /* SceneIR */,
+				5C0770382F1E76D1007AB1E6 /* Importer */,
 			);
 			productName = DeviceSmokeApp;
 			productReference = 5C076FCF2F1AD871007AB1E6 /* DeviceSmokeApp.app */;
@@ -1034,6 +1059,11 @@
 		5C0770022F1ADA12007AB1E6 /* SceneIR */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = SceneIR;
+		};
+		5C0770382F1E76D1007AB1E6 /* Importer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5C076FFD2F1ADA12007AB1E6 /* XCLocalSwiftPackageReference "TVEEngine" */;
+			productName = Importer;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

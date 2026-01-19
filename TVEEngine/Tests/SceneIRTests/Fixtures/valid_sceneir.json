@@ -36,7 +36,7 @@
       }
     }
   ],
-  "renderOrder": ["root", "layer-1", "image-1"],
+  "renderOrder": ["image-1"],
   "resources": {
     "images": {
       "img_001": {

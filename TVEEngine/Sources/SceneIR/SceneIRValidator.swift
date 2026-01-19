@@ -298,7 +298,8 @@ public enum SceneIRValidator {
     // MARK: - RenderOrder Validation
 
     private static func validateRenderOrder(_ renderOrder: [String], nodes: [SceneIRNode]) -> ImportError? {
-        let nodeIds = Set(nodes.map { $0.id })
+        let nodesById = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodeIds = Set(nodesById.keys)
 
         // Check for duplicates in renderOrder
         var seenIds = Set<String>()
@@ -320,9 +321,30 @@ public enum SceneIRValidator {
             }
         }
 
+        // PR#22-fixup MUST-3: Check that all ids in renderOrder are renderable
+        for id in renderOrder {
+            guard let node = nodesById[id] else { continue }
+            guard node.ty.isRenderable else {
+                return .templateInvalid(
+                    message: "sceneir: renderOrder contains non-renderable node '\(id)' (ty: \(node.ty.rawValue))"
+                )
+            }
+        }
+
+        // PR#22-fixup MUST-3: Check that all renderable nodes are in renderOrder
+        // Scope: only top-level nodes (sceneIR.nodes), not nested precomp SceneIRs
+        let renderableNodes = nodes.filter { $0.ty.isRenderable }
+        let renderOrderSet = Set(renderOrder)
+        for node in renderableNodes {
+            guard renderOrderSet.contains(node.id) else {
+                return .templateInvalid(
+                    message: "sceneir: renderOrder missing renderable node '\(node.id)'"
+                )
+            }
+        }
+
         // Validate matte adjacency: matte node MUST immediately precede base node in renderOrder
         // Per SceneIR Spec v1 Section 7.2
-        let nodesById = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
         for (index, nodeId) in renderOrder.enumerated() {
             guard let node = nodesById[nodeId], let matte = node.matte else {
                 continue

@@ -6,6 +6,16 @@
             "note": "Minimal valid Lottie with single image layer"
         },
         {
+            "file": "minimal_pass_with_image.json",
+            "expect": "PASS",
+            "note": "PR#17: Lottie with real image asset (test.png 200x200)"
+        },
+        {
+            "file": "minimal_pass_with_image_rotated.json",
+            "expect": "PASS",
+            "note": "PR#17-fix: Image with r=45 and anchor=[100,100] to verify transform"
+        },
+        {
             "file": "real_4.json",
             "expect": "PASS",
             "note": "PR#15: Layer out is now clamped to frameCount (was FAIL before clamp fix)"

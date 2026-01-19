@@ -3,12 +3,17 @@
 //  DeviceSmokeApp
 //
 //  Created by PR#17: Load real images from bundle:// URI
+//  PR#22: Added sandbox://user/ URI support for user content
 //
 
 import UIKit
 import CoreGraphics
 
-/// Resolves and caches images from bundle:// URIs
+/// Resolves and caches images from bundle:// and sandbox:// URIs
+///
+/// Supported URI schemes:
+/// - bundle://<path> - Resources in app bundle
+/// - sandbox://user/<filename> - User content in app sandbox
 final class ImageResolver {
 
     /// Base subdirectory in bundle where resources are located (e.g. "RealInputs")
@@ -24,7 +29,7 @@ final class ImageResolver {
     // MARK: - Public API
 
     /// Resolve image from URI, using cache
-    /// - Parameter uri: bundle:// URI string
+    /// - Parameter uri: bundle:// or sandbox:// URI string
     /// - Returns: CGImage if found and loaded, nil otherwise
     func resolveImage(uri: String) -> CGImage? {
         // Check cache first
@@ -32,14 +37,21 @@ final class ImageResolver {
             return cached
         }
 
-        // Load from bundle
-        guard let image = loadImage(uri: uri) else {
+        // Load based on URI scheme
+        let image: CGImage?
+        if uri.hasPrefix("sandbox://") {
+            image = loadSandboxImage(uri: uri)
+        } else {
+            image = loadBundleImage(uri: uri)
+        }
+
+        guard let loadedImage = image else {
             return nil
         }
 
         // Cache and return
-        cache[uri] = image
-        return image
+        cache[uri] = loadedImage
+        return loadedImage
     }
 
     /// Clear the image cache
@@ -47,12 +59,19 @@ final class ImageResolver {
         cache.removeAll()
     }
 
-    // MARK: - Private
+    // MARK: - Private: Sandbox Loading (PR#22)
+
+    /// Load image from sandbox://user/ URI
+    private func loadSandboxImage(uri: String) -> CGImage? {
+        return UserContentStorage.shared.loadImage(uri: uri)
+    }
+
+    // MARK: - Private: Bundle Loading
 
     /// Load image from bundle:// URI
     /// Format: bundle://<path> where path can contain subdirectories
     /// Example: bundle://images/foo.png -> subdirectory: "images", name: "foo", ext: "png"
-    private func loadImage(uri: String) -> CGImage? {
+    private func loadBundleImage(uri: String) -> CGImage? {
         // Parse bundle:// URI
         guard uri.hasPrefix("bundle://") else {
             return nil

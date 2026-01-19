@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "requires": ["core.v1"],
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "frameCount": 300
+  },
+  "nodes": [
+    {
+      "id": "root",
+      "ty": "group",
+      "in": 0,
+      "out": 300
+    },
+    {
+      "id": "img-1",
+      "ty": "image",
+      "res": "img_001",
+      "in": 0,
+      "out": 300
+    }
+  ],
+  "renderOrder": ["root", "img-1"],
+  "resources": {
+    "images": {
+      "img_001": { "w": 100, "h": 100, "uri": "bundle://1.png", "cs": "srgb", "alpha": "straight" }
+    }
+  }
+}

@@ -65,6 +65,14 @@
 
 ---
 
+## From PR#17 Review
+
+| # | Item | Notes | Priority |
+|---|------|-------|----------|
+| 1 | ImageResolver общий кэш между файлами | Сейчас `loadImagesOnce()` создаёт новый `ImageResolver` каждый раз (пусть и редко) и его внутренний cache не используется между файлами. Если захотим общую кеш-стратегию — можно сделать `@StateObject resolver` и кэшировать по URI между разными файлами | Low |
+
+---
+
 ## Future Work (Not Started)
 
 | # | Item | Description | Priority |

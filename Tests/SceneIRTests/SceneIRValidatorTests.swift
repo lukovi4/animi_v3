@@ -187,6 +187,36 @@ final class SceneIRValidatorTests: XCTestCase {
         }
     }
 
+    /// PR#22-fixup MUST-3: renderOrder should NOT contain non-renderable nodes (group, null)
+    func testRenderOrderContainsNonRenderableNode() throws {
+        let sceneIR = try parseSceneIR("invalid_renderorder_nonrenderable")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for non-renderable node in renderOrder")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("non-renderable"), "Error should mention 'non-renderable': \(error.message)")
+            XCTAssertTrue(error.message.contains("root"), "Error should mention node id 'root': \(error.message)")
+        }
+    }
+
+    /// PR#22-fixup MUST-3: renderOrder should contain ALL renderable nodes
+    func testRenderOrderMissingRenderableNode() throws {
+        let sceneIR = try parseSceneIR("invalid_renderorder_incomplete")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for incomplete renderOrder (missing renderable node)")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("missing"), "Error should mention 'missing': \(error.message)")
+            XCTAssertTrue(error.message.contains("img-2"), "Error should mention missing node 'img-2': \(error.message)")
+        }
+    }
+
     // MARK: - Unknown Node Type (parsing error)
 
     func testUnknownNodeType() throws {

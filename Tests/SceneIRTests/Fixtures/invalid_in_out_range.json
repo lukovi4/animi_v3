@@ -10,10 +10,16 @@
   "nodes": [
     {
       "id": "node-1",
-      "ty": "group",
+      "ty": "image",
+      "res": "img_001",
       "in": 100,
       "out": 50
     }
   ],
-  "renderOrder": ["node-1"]
+  "renderOrder": ["node-1"],
+  "resources": {
+    "images": {
+      "img_001": { "w": 100, "h": 100, "uri": "bundle://1.png", "cs": "srgb", "alpha": "straight" }
+    }
+  }
 }

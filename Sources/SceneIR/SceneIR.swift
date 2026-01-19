@@ -58,6 +58,20 @@ public enum NodeType: String, Codable, Equatable {
     case image
     case shape
     case precomp
+
+    /// PR#22-fixup: Returns true if this node type should appear in renderOrder.
+    /// Renderable types produce visual output and must be in renderOrder.
+    /// Non-renderable types (containers) are not in renderOrder.
+    public var isRenderable: Bool {
+        switch self {
+        case .image, .shape, .precomp:
+            return true
+        case .group, .null:
+            return false
+        @unknown default:
+            return false
+        }
+    }
 }
 
 // MARK: - Node

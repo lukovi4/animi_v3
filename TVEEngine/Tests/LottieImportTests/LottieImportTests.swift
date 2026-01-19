@@ -364,6 +364,42 @@ final class LottieImportTests: XCTestCase {
         XCTAssertNil(mask.path.v, "Animated mask should have no constant value")
         XCTAssertNotNil(mask.path.k, "Animated mask should have keyframes")
         XCTAssertEqual(mask.path.k?.count, 2, "Should have 2 keyframes (from fixture)")
+
+        // PR#18-fixup: Verify frame values (existing fixture has ip=0, so frames should equal t values)
+        XCTAssertEqual(mask.path.k?[0].f, 0, "First keyframe should be at frame 0")
+        XCTAssertEqual(mask.path.k?[1].f, 30, "Second keyframe should be at frame 30")
+    }
+
+    /// PR#18-fixup: Verify frame offset when ip != 0
+    func testCompileLottie_AnimatedMaskPath_NonzeroIP_FrameOffset() throws {
+        let animation = try loadLottie("lottie_animated_mask_nonzero_ip")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+
+        // ip=10, t=[10,40] → frames should be [0,30]
+        XCTAssertEqual(mask?.path.k?[0].f, 0, "Frame should be t(10) - ip(10) = 0")
+        XCTAssertEqual(mask?.path.k?[1].f, 30, "Frame should be t(40) - ip(10) = 30")
+    }
+
+    /// PR#18-fixup: Missing shape data should return ANIMATION_INVALID
+    func testCompileLottie_AnimatedMaskPath_MissingShape_ReturnsAnimationInvalid() throws {
+        let animation = try loadLottie("lottie_animated_mask_missing_shape")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for missing shape data")
+            return
+        }
+
+        XCTAssertEqual(error.category, "ANIMATION_INVALID")
+        XCTAssertTrue(error.message.contains("missing shape data"))
     }
 
     // MARK: - PR#19: Frame Clamp + Dedup Tests

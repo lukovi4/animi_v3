@@ -13,6 +13,7 @@ struct DetailView: View {
     let result: SmokeRunner.DetailedResult
     @State private var selectedNodeId: String?
     @State private var selectedTab = 0
+    @State private var resolvedImages: [String: CGImage] = [:]
 
     // MARK: - Pipeline Stage Pass Logic
     // A stage is passed only if the pipeline reached at least the next stage (or success)
@@ -62,6 +63,12 @@ struct DetailView: View {
         }
         .navigationTitle(result.testResult.file)
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: result.testResult.file) {
+            // Load images once per file (not on every SwiftUI update)
+            if let sceneIR = result.sceneIR {
+                resolvedImages = loadImagesOnce(for: sceneIR)
+            }
+        }
     }
 
     // MARK: - Inspector Tab
@@ -235,13 +242,42 @@ struct DetailView: View {
 
     // MARK: - Preview Tab
 
+    /// Load all images from SceneIR resources (called once via .task)
+    private func loadImagesOnce(for sceneIR: SceneIR) -> [String: CGImage] {
+        let resolver = ImageResolver(baseSubdirectory: "RealInputs")
+        var resolved: [String: CGImage] = [:]
+
+        guard let images = sceneIR.resources?.images else {
+            return resolved
+        }
+
+        for (resourceId, resource) in images {
+            if let cgImage = resolver.resolveImage(uri: resource.uri) {
+                resolved[resourceId] = cgImage
+            }
+        }
+
+        return resolved
+    }
+
+    /// Get resolved images (cached or load synchronously on first access)
+    private func getResolvedImages(for sceneIR: SceneIR) -> [String: CGImage] {
+        // If already cached via .task, use cached version
+        if !resolvedImages.isEmpty {
+            return resolvedImages
+        }
+        // Otherwise load synchronously (first render before .task completes)
+        return loadImagesOnce(for: sceneIR)
+    }
+
     private var previewTab: some View {
         GeometryReader { geometry in
             if let sceneIR = result.sceneIR {
                 PreviewCanvas(
                     sceneIR: sceneIR,
                     nodeIndex: result.nodeIndex,
-                    availableSize: geometry.size
+                    availableSize: geometry.size,
+                    resolvedImages: getResolvedImages(for: sceneIR)
                 )
             } else {
                 VStack {

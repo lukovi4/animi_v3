@@ -145,9 +145,10 @@ public enum TemplateToSceneIRCompiler {
             }
         }
 
-        // 5. Build renderOrder (root first, then mb_* sorted by z asc, then by id)
-        // Note: img_* and pc_* nodes are NOT in renderOrder - they render as children of mb_*
-        let renderOrder = buildRenderOrder(mediaBlocks: scene.mediaBlocks)
+        // 5. Build renderOrder (only renderable nodes: img_*, pc_*)
+        // PR#22-fixup: renderOrder must contain ONLY renderable nodes (not root/mb_*)
+        // Order: sorted by block z asc, tie-break by blockId; within block: img before pc
+        let renderOrder = buildRenderOrder(mediaBlocks: scene.mediaBlocks, compiledAnimations: compiledAnimations, animBindings: animBindings)
 
         // 6. Build resources
         // PR#20: Build precomps from compiled animations using precompKey contract
@@ -384,7 +385,17 @@ public enum TemplateToSceneIRCompiler {
         )
     }
 
-    private static func buildRenderOrder(mediaBlocks: [MediaBlock]) -> [String] {
+    /// PR#22-fixup: Builds renderOrder with ONLY renderable nodes.
+    /// Contract:
+    /// - NO root, NO mb_* (non-renderable containers)
+    /// - Only img_* and pc_* (renderable content)
+    /// - Order: blocks sorted by z asc, tie-break by blockId
+    /// - Within each block: img_<blockId> first, then pc_<blockId> (if exists)
+    private static func buildRenderOrder(
+        mediaBlocks: [MediaBlock],
+        compiledAnimations: [String: SceneIR],
+        animBindings: [String: String]
+    ) -> [String] {
         // Sort by z ascending, then by id lexicographically
         let sortedBlocks = mediaBlocks.sorted { lhs, rhs in
             if lhs.z != rhs.z {
@@ -393,10 +404,17 @@ public enum TemplateToSceneIRCompiler {
             return lhs.id < rhs.id
         }
 
-        // Root first, then sorted mb_* nodes
-        var renderOrder = ["root"]
+        // Build renderOrder: only renderable nodes (img_*, pc_*)
+        var renderOrder: [String] = []
         for block in sortedBlocks {
-            renderOrder.append("mb_\(block.id)")
+            // 1. img_<blockId> always exists for MediaBlock
+            renderOrder.append("img_\(block.id)")
+
+            // 2. pc_<blockId> only if animation was compiled
+            if let animId = animBindings[block.id],
+               compiledAnimations[animId] != nil {
+                renderOrder.append("pc_\(block.id)")
+            }
         }
 
         return renderOrder

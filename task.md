@@ -1,55 +1,66 @@
-Не принимаю PR#16 “как есть” — есть 2 блокера по корректности, из-за которых инспектор/превью будут вводить в заблуждение. Всё остальное — ок и по духу верно.
+Пока не принимаю PR#23 в текущем виде — вижу риск критического бага с “двойным/многократным canvasScale” и неподходящий формат теста.
 
-Блокер 1 — неверная логика “Pipeline stages” в UI
+Главный блокер: canvasScale может применяться много раз
 
-Сейчас у тебя:
+В computeLocalTransform() ты теперь делаешь:
+	•	px = p * canvasScale
+	•	sx = s * canvasScale
 
-stageRow("lottie_validate", passed: result.testResult.stage != .lottieValidate || result.testResult.stage == .success)
+Но computeLocalTransform() вызывается для каждого узла по цепочке родителей (root → mb → img …).
+Это означает: если у родителя s по умолчанию [1,1], то он тоже получит * canvasScale, и дальше ребёнок ещё раз получит * canvasScale.
 
-Это даёт ложные галочки, например если decode упал, lottie_validate всё равно покажется ✅ (потому что stage != .lottieValidate).
+Итог: масштаб может стать canvasScale^N, где N — глубина. Это легко “случайно работает” на одном кейсе, и ломается на другом.
 
-Как правильно (требование):
-	•	Стадия считается пройденной, только если пайплайн дошёл хотя бы до следующей стадии, или success.
-	•	Если упали на decode — остальные стадии должны быть ❌/не выполнены.
+Твой unit-test в Mat3.runTransformUnitTests() как раз не моделирует реальную цепочку, потому что parent у тебя без scale, а в реальном computeLocalTransform родитель бы получил scale * canvasScale.
 
-Фикс (вариант А, простой):
-В DetailedResult добавить lastStage: Stage (или использовать testResult.stage как “stage where stopped”) и сделать хелпер:
-	•	decodePassed = (lottie != nil)
-	•	lottieValidatePassed = decodePassed && (stage != .lottieValidate) && (stage != .decode)
-	•	compilePassed = (sceneIR != nil)
-	•	sceneIRValidatePassed = (stage == .success)
+✅ Правильная цель MUST-2 была: canvasScale должен применяться ровно один раз на всю сцену, а не “в каждой ноде”.
 
-(или сделать явный порядок стадий и сравнение по ordinal).
+Как сделать правильно (рекомендую)
 
-Блокер 2 — Preview рисует не в renderOrder
+Вариант “глобальный scale” (самый безопасный):
+	•	Установить parentTransform на корне как Mat3.scale(canvasScale, canvasScale)
+	•	Тогда внутри computeLocalTransform():
+	•	px = p (без canvasScale)
+	•	sx = s (без canvasScale)
+	•	ax = a (без canvasScale)
+	•	Формула остаётся: parent * T(p) * R * S * T(-a)
+И canvasScale применится один раз, через корневой parent.
 
-Сейчас превью рисует через обход дерева (rootNodes → children), а порядок рендера в SceneIR задаётся строго sceneIR.renderOrder.
+Это же автоматически чинит и “unit mismatch”, и убирает риск многократного масштабирования.
 
-В итоге:
-	•	на сложных кейсах stacking будет не как в SceneIR,
-	•	а значит превью “врёт”.
+Блокер 2: тест — не unit test
 
-Как правильно (требование):
-	•	Рисуем по sceneIR.renderOrder (сзади → вперёд).
-	•	Для каждого node считаем world transform через цепочку родителей.
+Mat3.runTransformUnitTests():
+	•	живёт в DeviceSmokeApp/Mat3.swift,
+	•	запускается только в DEBUG,
+	•	делает print и assertionFailure,
+	•	не интегрирован в swift test.
 
-Фикс:
-	•	В PreviewCanvas:
-	•	цикл for id in sceneIR.renderOrder { nodeIndex[id] }
-	•	worldTransform(node) = worldTransform(parent) * localTransform(node)
-	•	кешировать worldTransform по id, чтобы не пересчитывать.
+❌ Это не принимаю как MUST-3.
+
+✅ Нужно:
+	•	перенести в XCTest (например Tests/DeviceSmokeAppTests или отдельный MathTests таргет, либо если у вас нет тест-таргета для app — сделать минимальный)
+	•	тест должен проверять именно ту математику, которая реально используется (computeLocalTransform/worldTransform с родителями).
+
+Что можно оставить
+
+Идея “anchor не умножать на canvasScale” — верная.
+Также верно убрать “double scale” из drawNode (localRect в ресурсных пикселях).
+
+Но реализация MUST-2 / MUST-3 сейчас недостаточно надёжна.
 
 ⸻
 
-Всё остальное — принимаемо
+Что делать программисту дальше
 
-✅ DetailedResult, sceneIRJson pretty+sorted, nodeIndex/childrenByParent/rootNodes, Mat3, вкладки Inspector/Preview/JSON, тесты на валидность JSON — ок.
+✅ Пусть продолжает, но как PR#23-fixup перед ревью/мержем:
 
-Что делаем дальше
-	1.	PR#16 fix-коммит (в этом же PR):
-	•	поправить stage-индикацию
-	•	перевести Preview на renderOrder
-	2.	После этого — я принимаю PR#16.
-	3.	Следующий PR после принятия: PR#17 “Load real images from bundle:// URI” (но уже на базе корректного превью).
+PR#23-fixup MUST
+	1.	Перенести canvasScale в одну точку (рекомендую: root parentTransform = scale(canvasScale)) и убрать canvasScale из per-node px/sx.
+	2.	Убедиться, что нигде больше canvasScale не применяется (ни в CGContext, ни в size/localRect).
+	3.	Сделать XCTest-тест:
+	•	цепочка mb(parent) + img(child) с anchor+scale
+	•	ожидаемый tx/ty и (желательно) масштаб матрицы
+	4.	После этого — короткий device-check (фото в центре слота).
 
-Если хочешь — могу прямо в таком же формате, как раньше, оформить короткое “PR#16-fix ТЗ” для программиста.
+После этих правок — приму PR#23.

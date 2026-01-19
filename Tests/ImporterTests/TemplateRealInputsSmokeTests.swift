@@ -111,6 +111,46 @@ final class TemplateRealInputsSmokeTests: XCTestCase {
         XCTAssertNotNil(result.compiledAnimations["anim-1"], "Should have anim-1")
     }
 
+    /// PR#22-fixup REGRESSION: renderOrder must contain img_block-1 (not just root/mb_*)
+    /// This is the bug that caused user photos to not appear: img_* nodes were missing from renderOrder
+    func testTemplatePass_RenderOrderContainsImgBlock() throws {
+        let result = TemplateSmokeRunner.runSingleDetailed(
+            folder: "template_pass",
+            expect: "PASS",
+            loadFile: loadRealInputFile
+        )
+
+        XCTAssertTrue(result.testResult.passed, "Template should pass")
+        guard let sceneIR = result.sceneIR else {
+            XCTFail("SceneIR should exist")
+            return
+        }
+
+        // PR#22-fixup: The root cause was img_block-1 missing from renderOrder
+        // This caused user photos to never appear in preview (PreviewCanvas only draws nodes in renderOrder)
+        XCTAssertTrue(
+            sceneIR.renderOrder.contains("img_block-1"),
+            "renderOrder MUST contain img_block-1 - this was the root cause of PR#22 photo not appearing bug. " +
+            "Actual renderOrder: \(sceneIR.renderOrder)"
+        )
+
+        // Also verify precomp is in renderOrder (since template_pass has animation)
+        XCTAssertTrue(
+            sceneIR.renderOrder.contains("pc_block-1"),
+            "renderOrder should contain pc_block-1 for animation. Actual: \(sceneIR.renderOrder)"
+        )
+
+        // Verify non-renderable nodes are NOT in renderOrder
+        XCTAssertFalse(
+            sceneIR.renderOrder.contains("root"),
+            "root (group) should NOT be in renderOrder - groups are non-renderable"
+        )
+        XCTAssertFalse(
+            sceneIR.renderOrder.contains("mb_block-1"),
+            "mb_block-1 (null) should NOT be in renderOrder - null nodes are non-renderable"
+        )
+    }
+
     /// PR#20: Test template with missing Lottie file fails with ANIMATION_MISSING
     func testTemplateMissingLottie_FailsWithAnimationMissing() throws {
         let result = TemplateSmokeRunner.runSingleDetailed(

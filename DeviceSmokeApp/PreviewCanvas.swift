@@ -3,6 +3,8 @@
 //  DeviceSmokeApp
 //
 //  Created by PR#16: Static Preview with placeholder rectangles
+//  Updated PR#17: Load real images + correct precomp sizes
+//  Updated PR#23-fixup: canvasScale at root level only (no per-node canvasScale)
 //
 
 import SwiftUI
@@ -12,6 +14,9 @@ struct PreviewCanvas: View {
     let sceneIR: SceneIR
     let nodeIndex: [String: SceneIRNode]
     let availableSize: CGSize
+
+    /// Resolved images by resource ID (preloaded by parent view)
+    let resolvedImages: [String: CGImage]
 
     // Computed scale to fit canvas in available size (aspectFit)
     private var canvasScale: CGFloat {
@@ -57,7 +62,9 @@ struct PreviewCanvas: View {
 
                     // Draw in renderOrder (back to front)
                     for nodeId in sceneIR.renderOrder {
-                        guard let node = nodeIndex[nodeId] else { continue }
+                        guard let node = nodeIndex[nodeId] else {
+                            continue
+                        }
                         let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
                         drawNode(context: context, node: node, transform: worldTransform)
                     }
@@ -92,6 +99,9 @@ struct PreviewCanvas: View {
 
     /// Compute world transform for a node by walking up the parent chain.
     /// Uses cache to avoid recomputing transforms for shared ancestors.
+    ///
+    /// PR#23-fixup: canvasScale is applied ONCE at root level (not per-node).
+    /// Root-level nodes get `parentWorld = scale(canvasScale)` instead of `.identity`.
     private func computeWorldTransform(for node: SceneIRNode, cache: inout [String: Mat3]) -> Mat3 {
         // Check cache first
         if let cached = cache[node.id] {
@@ -103,7 +113,10 @@ struct PreviewCanvas: View {
         if let parentId = node.parent, let parentNode = nodeIndex[parentId] {
             parentWorld = computeWorldTransform(for: parentNode, cache: &cache)
         } else {
-            parentWorld = .identity
+            // PR#23-fixup MUST-1: Apply canvasScale once at root level.
+            // This ensures canvasScale is applied exactly once to the entire scene,
+            // avoiding canvasScale^N accumulation in deep hierarchies.
+            parentWorld = Mat3.scale(x: canvasScale, y: canvasScale)
         }
 
         // Compute this node's world transform
@@ -114,6 +127,17 @@ struct PreviewCanvas: View {
         return worldTransform
     }
 
+    /// PR#23-fixup: Compute local transform in canvas coordinates.
+    ///
+    /// Unit model (all values in canvas/resource coordinates, NO per-node canvasScale):
+    /// - `p` (position): canvas coordinates (no canvasScale here)
+    /// - `s` (scale): local scale (coverScale etc.) (no canvasScale here)
+    /// - `a` (anchor): resource pixels (no canvasScale here)
+    /// - `r` (rotation): radians
+    ///
+    /// canvasScale is applied ONCE at root level (see computeWorldTransform).
+    ///
+    /// Matrix order: M = parent * T(p) * R(r) * S(s) * T(-a)
     private func computeLocalTransform(_ node: SceneIRNode, parentTransform: Mat3) -> Mat3 {
         // Get transform values (with defaults)
         let p = node.tr?.p?.v ?? [0, 0]
@@ -121,22 +145,29 @@ struct PreviewCanvas: View {
         let r = node.tr?.r?.v ?? 0
         let a = node.tr?.a?.v ?? [0, 0]
 
-        let px = CGFloat(p.count > 0 ? p[0] : 0) * canvasScale
-        let py = CGFloat(p.count > 1 ? p[1] : 0) * canvasScale
+        // PR#23-fixup MUST-2: No canvasScale here - it's applied once at root level
+        // Position: canvas coordinates
+        let px = CGFloat(p.count > 0 ? p[0] : 0)
+        let py = CGFloat(p.count > 1 ? p[1] : 0)
+
+        // Scale: local scale only (coverScale etc.)
         let sx = CGFloat(s.count > 0 ? s[0] : 1)
         let sy = CGFloat(s.count > 1 ? s[1] : 1)
-        let rotation = CGFloat(r)
-        let ax = CGFloat(a.count > 0 ? a[0] : 0) * canvasScale
-        let ay = CGFloat(a.count > 1 ? a[1] : 0) * canvasScale
 
-        // Build transform: translate(-anchor) -> scale -> rotate -> translate(position)
-        // Order: M = parent * T(p) * R(r) * S(s) * T(-a)
+        let rotation = CGFloat(r)
+
+        // Anchor: resource pixels
+        let ax = CGFloat(a.count > 0 ? a[0] : 0)
+        let ay = CGFloat(a.count > 1 ? a[1] : 0)
+
+        // Build transform matrices
         let translateToPosition = Mat3.translate(x: px, y: py)
         let rotate = Mat3.rotate(rotation)
         let scale = Mat3.scale(x: sx, y: sy)
         let translateAnchor = Mat3.translate(x: -ax, y: -ay)
 
-        // Combine: parent * position * rotate * scale * anchor
+        // Combine: parent * T(p) * R(r) * S(s) * T(-a)
+        // Anchor offset is applied in local (resource) space, then scaled by S
         return parentTransform * translateToPosition * rotate * scale * translateAnchor
     }
 
@@ -146,18 +177,62 @@ struct PreviewCanvas: View {
 
         guard size.width > 0 && size.height > 0 else { return }
 
-        // Create rect centered at origin (anchor is already handled in transform)
-        let rect = CGRect(
+        // PR#23: Local rect in resource pixels (no canvasScale here).
+        // The transform matrix already includes canvasScale in S component.
+        let localRect = CGRect(
             x: 0,
             y: 0,
-            width: size.width * canvasScale,
-            height: size.height * canvasScale
+            width: size.width,
+            height: size.height
         )
 
-        // Transform the rectangle corners
-        let corners = transform.transform(rect: rect)
+        // Transform the rectangle corners (for placeholder and label positioning)
+        let corners = transform.transform(rect: localRect)
 
-        // Draw the transformed rectangle as a path
+        // Try to draw image for image nodes
+        if node.ty == .image,
+           let payload = node.payload,
+           case .image(let img) = payload,
+           let cgImage = resolvedImages[img.res] {
+            // Draw actual image with transform (respects rotation/scale/anchor)
+            drawImage(context: context, cgImage: cgImage, transform: transform, localRect: localRect)
+        } else {
+            // Draw placeholder rectangle
+            drawPlaceholder(context: context, corners: corners, color: color)
+        }
+
+        // Draw node id label at center
+        let center = CGPoint(
+            x: (corners[0].x + corners[2].x) / 2,
+            y: (corners[0].y + corners[2].y) / 2
+        )
+
+        // Only draw label if node is big enough and no image
+        // PR#23: size is now scaled through transform, check screen size via corners
+        let screenWidth = abs(corners[1].x - corners[0].x)
+        let screenHeight = abs(corners[3].y - corners[0].y)
+        let hasImage = node.ty == .image && resolvedImages[getImageResId(node)] != nil
+        if !hasImage && screenWidth > 40 && screenHeight > 20 {
+            let text = Text(node.id)
+                .font(.system(size: 8))
+                .foregroundColor(color)
+            context.draw(text, at: center, anchor: .center)
+        }
+    }
+
+    /// Draw actual CGImage with world transform (respects rotation/scale/anchor)
+    private func drawImage(context: GraphicsContext, cgImage: CGImage, transform: Mat3, localRect: CGRect) {
+        // Create SwiftUI Image from CGImage
+        let image = Image(decorative: cgImage, scale: 1.0)
+
+        // Apply world transform and draw in local coordinates
+        var ctx = context
+        ctx.concatenate(transform.cgAffineTransform)
+        ctx.draw(image, in: localRect)
+    }
+
+    /// Draw placeholder rectangle
+    private func drawPlaceholder(context: GraphicsContext, corners: [CGPoint], color: Color) {
         var path = Path()
         path.move(to: corners[0])
         path.addLine(to: corners[1])
@@ -170,20 +245,14 @@ struct PreviewCanvas: View {
 
         // Stroke
         context.stroke(path, with: .color(color), lineWidth: 1)
+    }
 
-        // Draw node id label at center
-        let center = CGPoint(
-            x: (corners[0].x + corners[2].x) / 2,
-            y: (corners[0].y + corners[2].y) / 2
-        )
-
-        // Only draw label if node is big enough
-        if size.width * canvasScale > 40 && size.height * canvasScale > 20 {
-            let text = Text(node.id)
-                .font(.system(size: 8))
-                .foregroundColor(color)
-            context.draw(text, at: center, anchor: .center)
+    /// Get image resource ID from node
+    private func getImageResId(_ node: SceneIRNode) -> String {
+        if let payload = node.payload, case .image(let img) = payload {
+            return img.res
         }
+        return ""
     }
 
     private func nodeVisualInfo(_ node: SceneIRNode) -> (size: CGSize, color: Color) {
@@ -199,7 +268,16 @@ struct PreviewCanvas: View {
             return (CGSize(width: 100, height: 100), .blue)
 
         case .precomp:
-            // Default precomp size
+            // PR#17: Get size from precomp resource's nested canvas
+            if let payload = node.payload,
+               case .precomp(let pc) = payload,
+               let precomps = sceneIR.resources?.precomps,
+               let precompResource = precomps[pc.ref] {
+                let w = precompResource.sceneIR.canvas.width
+                let h = precompResource.sceneIR.canvas.height
+                return (CGSize(width: CGFloat(w), height: CGFloat(h)), .purple)
+            }
+            // Fallback: 100x100
             return (CGSize(width: 100, height: 100), .purple)
 
         case .shape:

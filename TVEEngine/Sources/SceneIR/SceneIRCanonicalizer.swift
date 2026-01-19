@@ -46,7 +46,8 @@ public enum SceneIRCanonicalizer {
             payload: canonicalizedPayload,
             masks: canonicalizedMasks,
             matte: node.matte,
-            ext: node.ext
+            ext: node.ext,
+            time: node.time
         )
     }
 

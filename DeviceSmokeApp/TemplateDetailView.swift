@@ -3,19 +3,29 @@
 //  DeviceSmokeApp
 //
 //  Created by PR#21: Template Bundle Inspector
+//  PR#22: Added user photo binding support
 //
 
 import SwiftUI
+import PhotosUI
 import Importer
 import SceneIR
+import CoreTypes
 
 /// PR#21: Detail view for template pipeline results
+/// PR#22: Added user photo binding for MediaBlocks
 struct TemplateDetailView: View {
     let result: TemplateSmokeRunner.DetailedResult
     @State private var selectedNodeId: String?
     @State private var selectedTab = 0
     @State private var resolvedImages: [String: CGImage] = [:]
     @State private var jsonCopied = false
+
+    // PR#22: Photo binding state
+    @State private var boundSceneIR: SceneIR?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var bindingBlockId: String?
+    @State private var bindingError: String?
 
     // MARK: - Pipeline Stage Pass Logic
 
@@ -65,6 +75,26 @@ struct TemplateDetailView: View {
         result.testResult.stage == .success
     }
 
+    // PR#22: SceneIR to use for preview (bound or original)
+    private var displaySceneIR: SceneIR? {
+        boundSceneIR ?? result.sceneIR
+    }
+
+    /// PR#22: Extract MediaBlock IDs from SceneIR (nodes with mb_ prefix that have slot dimensions)
+    private var mediaBlockIds: [String] {
+        guard let sceneIR = result.sceneIR else { return [] }
+        return sceneIR.nodes.compactMap { node -> String? in
+            guard node.id.hasPrefix("mb_"),
+                  let ext = node.ext,
+                  ext["slotW"] != nil,
+                  ext["slotH"] != nil else {
+                return nil
+            }
+            // Extract blockId from "mb_block-1" -> "block-1"
+            return String(node.id.dropFirst(3))
+        }
+    }
+
     var body: some View {
         TabView(selection: $selectedTab) {
             // Tab 1: Inspector
@@ -92,6 +122,9 @@ struct TemplateDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: result.testResult.folder) {
             // Load images once per folder (not on every SwiftUI update)
+            // Reset bound state when changing templates
+            boundSceneIR = nil
+            bindingError = nil
             if let sceneIR = result.sceneIR {
                 resolvedImages = loadImagesOnce(for: sceneIR)
             }
@@ -349,29 +382,158 @@ struct TemplateDetailView: View {
     }
 
     private var previewTab: some View {
-        GeometryReader { geometry in
-            if let sceneIR = result.sceneIR {
-                PreviewCanvas(
-                    sceneIR: sceneIR,
-                    nodeIndex: result.nodeIndex,
-                    availableSize: geometry.size,
-                    resolvedImages: resolvedImages
-                )
-            } else {
-                VStack {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.largeTitle)
-                        .foregroundColor(.orange)
-                    Text("No SceneIR available")
+        VStack(spacing: 0) {
+            // PR#22: MediaBlock photo binding controls
+            if !mediaBlockIds.isEmpty {
+                mediaBlockBindingControls
+            }
+
+            // Error display
+            if let error = bindingError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundColor(.red)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+            }
+
+            GeometryReader { geometry in
+                if let sceneIR = displaySceneIR {
+                    PreviewCanvas(
+                        sceneIR: sceneIR,
+                        nodeIndex: buildNodeIndex(for: sceneIR),
+                        availableSize: geometry.size,
+                        resolvedImages: resolvedImages
+                    )
+                } else {
+                    VStack {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.largeTitle)
+                            .foregroundColor(.orange)
+                        Text("No SceneIR available")
+                            .foregroundColor(.secondary)
+                        if result.testResult.stage != .success {
+                            Text("Failed at: \(result.testResult.stage.rawValue)")
+                                .font(.caption)
+                                .foregroundColor(.red)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
+    // PR#22: Build node index for bound SceneIR
+    private func buildNodeIndex(for sceneIR: SceneIR) -> [String: SceneIRNode] {
+        var index: [String: SceneIRNode] = [:]
+        for node in sceneIR.nodes {
+            index[node.id] = node
+        }
+        return index
+    }
+
+    // PR#22: MediaBlock binding controls
+    private var mediaBlockBindingControls: some View {
+        VStack(spacing: 8) {
+            ForEach(mediaBlockIds, id: \.self) { blockId in
+                HStack {
+                    Text("Block: \(blockId)")
+                        .font(.caption)
                         .foregroundColor(.secondary)
-                    if result.testResult.stage != .success {
-                        Text("Failed at: \(result.testResult.stage.rawValue)")
-                            .font(.caption)
-                            .foregroundColor(.red)
+
+                    Spacer()
+
+                    PhotosPicker(
+                        selection: Binding(
+                            get: { selectedPhotoItem },
+                            set: { newItem in
+                                selectedPhotoItem = newItem
+                                bindingBlockId = blockId
+                            }
+                        ),
+                        matching: .images,
+                        photoLibrary: .shared()
+                    ) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "photo.badge.plus")
+                            Text("Select Photo")
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.blue.opacity(0.1))
+                        .foregroundColor(.blue)
+                        .cornerRadius(6)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal)
             }
+        }
+        .padding(.vertical, 8)
+        .background(Color(.systemGray6))
+        .onChange(of: selectedPhotoItem) { oldValue, newValue in
+            Task {
+                await handlePhotoSelection(newValue)
+            }
+        }
+    }
+
+    // PR#22: Handle photo selection and binding
+    private func handlePhotoSelection(_ item: PhotosPickerItem?) async {
+        guard let item = item,
+              let blockId = bindingBlockId else {
+            return
+        }
+
+        bindingError = nil
+
+        // Load image data
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let uiImage = UIImage(data: data) else {
+            bindingError = "Failed to load image"
+            return
+        }
+
+        // Store in sandbox
+        guard let stored = UserContentStorage.shared.storeImage(uiImage) else {
+            bindingError = "Failed to store image"
+            return
+        }
+
+        // Get current SceneIR (bound or original)
+        guard let currentSceneIR = displaySceneIR else {
+            bindingError = "No SceneIR to bind"
+            return
+        }
+
+        // Apply binding
+        let userImage = SceneIRUserContentBinder.BoundImage(
+            uri: stored.uri,
+            width: stored.width,
+            height: stored.height
+        )
+
+        let bindResult = SceneIRUserContentBinder.applyImage(
+            sceneIR: currentSceneIR,
+            blockId: blockId,
+            userImage: userImage
+        )
+
+        // Update state on main actor
+        await MainActor.run {
+            switch bindResult {
+            case .success(let newSceneIR):
+                boundSceneIR = newSceneIR
+                // Reload images to include user content
+                resolvedImages = loadImagesOnce(for: newSceneIR)
+            case .failure(let error):
+                bindingError = "\(error.category): \(error.message)"
+            }
+
+            // Reset selection
+            selectedPhotoItem = nil
+            bindingBlockId = nil
         }
     }
 

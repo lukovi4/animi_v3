@@ -10,9 +10,17 @@
   "nodes": [
     {
       "id": "child",
-      "ty": "null",
-      "parent": "non-existent-parent"
+      "ty": "image",
+      "res": "img_001",
+      "parent": "non-existent-parent",
+      "in": 0,
+      "out": 300
     }
   ],
-  "renderOrder": ["child"]
+  "renderOrder": ["child"],
+  "resources": {
+    "images": {
+      "img_001": { "w": 100, "h": 100, "uri": "bundle://1.png", "cs": "srgb", "alpha": "straight" }
+    }
+  }
 }
