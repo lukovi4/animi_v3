@@ -499,6 +499,33 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
 
     // MARK: - PR#20-fixup2: durationFrames Contract Tests
 
+    // MARK: - PR#21-fixup: Image Resource Contract Tests
+
+    func testCompile_DeclaredImageNotLoaded_FailsWithResourceInvalid() throws {
+        // PR#21-fixup MUST-5: If scene.resources.images declares imageId but loadedImages is empty,
+        // compile() MUST return .failure(.resourceInvalid) - NOT silently use 1x1 fallback
+        let data = try loadFixture("template_with_image")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Compile with EMPTY loadedImages (simulating broken pipeline)
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: [:],
+            loadedImages: [:]  // <-- Contract violation: image declared but not loaded
+        )
+
+        // MUST fail with RESOURCE_INVALID
+        guard case .failure(let error) = result else {
+            XCTFail("Compile should fail when declared image is not in loadedImages")
+            return
+        }
+
+        XCTAssertEqual(error.category, "RESOURCE_INVALID", "Error category should be RESOURCE_INVALID")
+        XCTAssertTrue(error.message.contains("photo1"), "Error should mention imageId 'photo1'")
+        XCTAssertTrue(error.message.contains("declared"), "Error should mention 'declared'")
+        XCTAssertTrue(error.message.contains("scene-1"), "Error should mention sceneId")
+    }
+
     func testSingleFrameDuration_PrecompNodeTimingValid() throws {
         // PR#20-fixup2: Edge case - durationFrames: 1 (minimum valid)
         // Ensures in=0, out=1 passes SceneIR validator (in < out)

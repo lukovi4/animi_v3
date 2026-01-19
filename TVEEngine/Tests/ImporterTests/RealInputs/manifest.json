@@ -14,6 +14,21 @@
             "folder": "template_lottie_markers",
             "expect": "FAIL",
             "note": "PR#20: Template with Lottie containing markers -> LOTTIE_UNSUPPORTED"
+        },
+        {
+            "folder": "template_with_image_pass",
+            "expect": "PASS",
+            "note": "PR#21: Template with valid PNG image -> PASS"
+        },
+        {
+            "folder": "template_missing_image_fail",
+            "expect": "FAIL",
+            "note": "PR#21: Template references non-existent image -> RESOURCE_MISSING at load_image"
+        },
+        {
+            "folder": "template_invalid_image_fail",
+            "expect": "FAIL",
+            "note": "PR#21: Template with invalid image file -> RESOURCE_INVALID at load_image"
         }
     ]
 }

@@ -8,6 +8,7 @@ import SceneIR
 /// PR#7: Adds image nodes and resources.images for each MediaBlock.
 /// PR#20: Adds precomp embedding for compiled Lottie animations.
 /// PR#20-fixup: Result API + precompKey contract.
+/// PR#21: Adds support for real image resources from template bundle.
 public enum TemplateToSceneIRCompiler {
 
     // MARK: - Precomp Key Contract (PR#20-fixup MUST-1)
@@ -36,15 +37,18 @@ public enum TemplateToSceneIRCompiler {
     }
 
     /// PR#20: Compiles a Template scene into SceneIR with embedded animation precomps.
+    /// PR#21: Added loadedImages parameter for real image resources.
     /// - Parameters:
     ///   - template: Validated Template.
     ///   - sceneId: Scene ID to compile. If nil, uses first scene.
     ///   - compiledAnimations: Map of animationId to compiled SceneIR (from Lottie).
+    ///   - loadedImages: Map of imageId to ImageInfo with dimensions (from load_image stage).
     /// - Returns: `.success(SceneIR)` or `.failure(ImportError)`.
     public static func compile(
         template: Template,
         sceneId: String? = nil,
-        compiledAnimations: [String: SceneIR]
+        compiledAnimations: [String: SceneIR],
+        loadedImages: [String: ImageInfo] = [:]
     ) -> Result<SceneIR, ImportError> {
         // 1. Select scene
         let scene: Scene
@@ -116,9 +120,29 @@ public enum TemplateToSceneIRCompiler {
                 nodes.append(precompNode)
             }
 
-            // PR#7: Add image resource
+            // PR#7: Add image resource (placeholder)
             let imgResource = buildImageResource(block: block)
             imageResources["img_\(block.id)"] = imgResource
+        }
+
+        // PR#21-fixup: Add real image resources from scene.resources.images
+        // Contract: if scene declares imageId, loadedImages MUST contain it
+        if let sceneImages = scene.resources.images {
+            for (imageId, filename) in sceneImages {
+                guard let imageInfo = loadedImages[imageId] else {
+                    return .failure(.resourceInvalid(
+                        message: "Image '\(imageId)' declared in scene '\(scene.sceneId)' but not loaded (filename: '\(filename)')"
+                    ))
+                }
+                let resource = ImageResource(
+                    w: imageInfo.width,
+                    h: imageInfo.height,
+                    uri: "bundle://images/\(filename)",
+                    cs: "srgb",
+                    alpha: "straight"
+                )
+                imageResources[imageId] = resource
+            }
         }
 
         // 5. Build renderOrder (root first, then mb_* sorted by z asc, then by id)

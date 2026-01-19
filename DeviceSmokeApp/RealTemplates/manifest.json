@@ -1,0 +1,14 @@
+{
+    "inputs": [
+        {
+            "folder": "template_pass",
+            "expect": "PASS",
+            "note": "PR#21: Valid template with image and Lottie animation"
+        },
+        {
+            "folder": "template_missing_image",
+            "expect": "FAIL",
+            "note": "PR#21: Template with missing image -> RESOURCE_MISSING at load_image"
+        }
+    ]
+}

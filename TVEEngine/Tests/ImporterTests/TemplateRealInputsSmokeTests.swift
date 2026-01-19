@@ -9,7 +9,8 @@ final class TemplateRealInputsSmokeTests: XCTestCase {
     // MARK: - Helper
 
     /// Loads a file from a template bundle in RealInputs
-    /// - Parameter path: Relative path like "template_pass/template.json" or "template_pass/animations/anim-1.json"
+    /// - Parameter path: Relative path like "template_pass/template.json" or "template_pass/images/ok.png"
+    /// PR#21: Updated to support any file extension (not just .json)
     private func loadRealInputFile(_ path: String) throws -> Data {
         // Split path into components
         let components = path.split(separator: "/").map(String.init)
@@ -19,20 +20,33 @@ final class TemplateRealInputsSmokeTests: XCTestCase {
             ])
         }
 
-        // Construct subdirectory and filename
-        let filename = components.last!.replacingOccurrences(of: ".json", with: "")
+        // Get filename with extension
+        let fullFilename = components.last!
         let subdirectory = "RealInputs/" + components.dropLast().joined(separator: "/")
 
+        // Split filename into name and extension
+        let (name, ext) = splitFilename(fullFilename)
+
         guard let url = Bundle.module.url(
-            forResource: filename,
-            withExtension: "json",
+            forResource: name,
+            withExtension: ext,
             subdirectory: subdirectory
         ) else {
             throw NSError(domain: "TemplateRealInputsSmokeTests", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "File not found: \(path) (subdirectory: \(subdirectory), filename: \(filename))"
+                NSLocalizedDescriptionKey: "File not found: \(path) (subdirectory: \(subdirectory), name: \(name), ext: \(ext ?? "nil"))"
             ])
         }
         return try Data(contentsOf: url)
+    }
+
+    /// PR#21: Split filename into name and extension
+    private func splitFilename(_ filename: String) -> (name: String, ext: String?) {
+        guard let lastDot = filename.lastIndex(of: ".") else {
+            return (filename, nil)
+        }
+        let name = String(filename[..<lastDot])
+        let ext = String(filename[filename.index(after: lastDot)...])
+        return (name, ext.isEmpty ? nil : ext)
     }
 
     // MARK: - Smoke Test: Full Pipeline
@@ -124,6 +138,64 @@ final class TemplateRealInputsSmokeTests: XCTestCase {
         XCTAssertEqual(result.testResult.stage, .lottieValidate, "Should fail at lottie_validate stage")
         XCTAssertEqual(result.testResult.errorCategory, "LOTTIE_UNSUPPORTED", "Should be LOTTIE_UNSUPPORTED error")
         XCTAssertTrue(result.testResult.errorMessage?.contains("markers") ?? false, "Error should mention markers")
+        XCTAssertNotNil(result.template, "Template should be decoded before failure")
+        XCTAssertNil(result.sceneIR, "SceneIR should not be compiled")
+    }
+
+    // MARK: - PR#21: Image Loading Tests
+
+    /// PR#21: Test template with valid PNG image passes full pipeline
+    func testTemplateWithImage_Pass() throws {
+        let result = TemplateSmokeRunner.runSingleDetailed(
+            folder: "template_with_image_pass",
+            expect: "PASS",
+            loadFile: loadRealInputFile
+        )
+
+        XCTAssertTrue(result.testResult.passed, "Template with valid image should pass")
+        XCTAssertEqual(result.testResult.stage, .success, "Stage should be success")
+        XCTAssertNotNil(result.template, "Template should be decoded")
+        XCTAssertNotNil(result.sceneIR, "SceneIR should be compiled")
+
+        // Verify image resource is in SceneIR
+        XCTAssertNotNil(result.sceneIR?.resources?.images, "SceneIR should have images")
+        XCTAssertNotNil(result.sceneIR?.resources?.images?["photo1"], "Should have photo1 resource")
+
+        // Verify image info was loaded
+        XCTAssertEqual(result.loadedImages.count, 1, "Should have 1 loaded image")
+        XCTAssertNotNil(result.loadedImages["photo1"], "Should have photo1 info")
+        XCTAssertEqual(result.loadedImages["photo1"]?.width, 1, "Image width should be 1")
+        XCTAssertEqual(result.loadedImages["photo1"]?.height, 1, "Image height should be 1")
+    }
+
+    /// PR#21: Test template with missing image fails with RESOURCE_MISSING at load_image stage
+    func testTemplateMissingImage_FailsWithResourceMissing() throws {
+        let result = TemplateSmokeRunner.runSingleDetailed(
+            folder: "template_missing_image_fail",
+            expect: "FAIL",
+            loadFile: loadRealInputFile
+        )
+
+        XCTAssertTrue(result.testResult.passed, "Test expectation should pass (expected FAIL)")
+        XCTAssertEqual(result.testResult.stage, .loadImage, "Should fail at load_image stage")
+        XCTAssertEqual(result.testResult.errorCategory, "RESOURCE_MISSING", "Should be RESOURCE_MISSING error")
+        XCTAssertTrue(result.testResult.errorMessage?.contains("missing.png") ?? false, "Error should mention missing.png")
+        XCTAssertNotNil(result.template, "Template should be decoded before failure")
+        XCTAssertNil(result.sceneIR, "SceneIR should not be compiled")
+    }
+
+    /// PR#21: Test template with invalid image file fails with RESOURCE_INVALID at load_image stage
+    func testTemplateInvalidImage_FailsWithResourceInvalid() throws {
+        let result = TemplateSmokeRunner.runSingleDetailed(
+            folder: "template_invalid_image_fail",
+            expect: "FAIL",
+            loadFile: loadRealInputFile
+        )
+
+        XCTAssertTrue(result.testResult.passed, "Test expectation should pass (expected FAIL)")
+        XCTAssertEqual(result.testResult.stage, .loadImage, "Should fail at load_image stage")
+        XCTAssertEqual(result.testResult.errorCategory, "RESOURCE_INVALID", "Should be RESOURCE_INVALID error")
+        XCTAssertTrue(result.testResult.errorMessage?.contains("bad.png") ?? false, "Error should mention bad.png")
         XCTAssertNotNil(result.template, "Template should be decoded before failure")
         XCTAssertNil(result.sceneIR, "SceneIR should not be compiled")
     }
