@@ -68,10 +68,18 @@ public enum TemplateImporter {
         let template = try importTemplate(from: templateData)
 
         // 2. Compile to SceneIR skeleton
-        let sceneIR = try TemplateToSceneIRCompiler.compile(
+        // PR#20-fixup: Use Result API
+        let sceneIR: SceneIR
+        let compileResult = TemplateToSceneIRCompiler.compile(
             template: template,
             sceneId: sceneId
         )
+        switch compileResult {
+        case .success(let compiled):
+            sceneIR = compiled
+        case .failure(let error):
+            throw error
+        }
 
         // 3. Validate resulting SceneIR
         let validationResult = SceneIRValidator.validate(sceneIR)

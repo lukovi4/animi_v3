@@ -414,4 +414,150 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
         XCTAssertEqual(ext?["imgW"], "1000")
         XCTAssertEqual(ext?["imgH"], "1000")
     }
+
+    // MARK: - PR#20-fixup: Precomp Node + Ref Contract Tests
+
+    func testPrecompNode_RefResolvesToPrecomps() throws {
+        // PR#20-fixup MUST-1: precomp node ref == precompKey(animId) and resources.precomps[ref] exists
+        let data = try loadFixture("template_z_order")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Create a mock compiled animation
+        let mockAnimSceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 100, height: 100, fps: 30, frameCount: 30),
+            nodes: [
+                SceneIRNode(id: "root", ty: .group, in: 0, out: 30)
+            ],
+            renderOrder: ["root"],
+            resources: nil
+        )
+
+        // Use animId from fixture (anim-low is bound to block-low)
+        let compiledAnimations: [String: SceneIR] = ["anim-low": mockAnimSceneIR]
+
+        // Compile with animations
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: compiledAnimations
+        )
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Compilation should succeed")
+            return
+        }
+
+        // 1. Verify precomp node exists with expected id
+        let pcNode = sceneIR.nodes.first { $0.id == "pc_block-low" }
+        XCTAssertNotNil(pcNode, "Precomp node pc_block-low should exist")
+        XCTAssertEqual(pcNode?.ty, .precomp)
+        XCTAssertEqual(pcNode?.parent, "mb_block-low")
+
+        // 2. Verify ref matches precompKey contract
+        guard case .precomp(let payload) = pcNode?.payload else {
+            XCTFail("pc_block-low should have precomp payload")
+            return
+        }
+        let expectedRef = TemplateToSceneIRCompiler.precompKey(for: "anim-low")
+        XCTAssertEqual(payload.ref, expectedRef, "Precomp ref should match precompKey(animId)")
+        XCTAssertEqual(payload.ref, "anim_anim-low", "Precomp ref should be 'anim_anim-low'")
+
+        // 3. Verify resources.precomps[ref] exists
+        XCTAssertNotNil(sceneIR.resources?.precomps, "resources.precomps should exist")
+        XCTAssertNotNil(sceneIR.resources?.precomps?[payload.ref], "resources.precomps[ref] should exist")
+
+        // 4. Verify precomp node has time field (PR#18 requirement)
+        XCTAssertNotNil(pcNode?.time, "Precomp node must have time field")
+        XCTAssertEqual(pcNode?.time?.t, "float", "Precomp time must be float type")
+        XCTAssertEqual(pcNode?.time?.v, 0, "Precomp time must be constant 0")
+    }
+
+    func testPrecompNode_OnlyCreatedForProvidedAnimations() throws {
+        // PR#20-fixup: precomp node should only be created for animations in compiledAnimations
+        let data = try loadFixture("template_z_order")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Compile WITHOUT any animations
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: [:]
+        )
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Compilation should succeed")
+            return
+        }
+
+        // No precomp nodes should exist
+        let pcNodes = sceneIR.nodes.filter { $0.ty == .precomp }
+        XCTAssertEqual(pcNodes.count, 0, "No precomp nodes when compiledAnimations is empty")
+
+        // resources.precomps should be nil
+        XCTAssertNil(sceneIR.resources?.precomps, "resources.precomps should be nil when no animations")
+    }
+
+    // MARK: - PR#20-fixup2: durationFrames Contract Tests
+
+    func testSingleFrameDuration_PrecompNodeTimingValid() throws {
+        // PR#20-fixup2: Edge case - durationFrames: 1 (minimum valid)
+        // Ensures in=0, out=1 passes SceneIR validator (in < out)
+        let data = try loadFixture("template_single_frame")
+        let template = try JSONDecoder().decode(Template.self, from: data)
+
+        // Create mock compiled animation
+        let mockAnimSceneIR = SceneIR(
+            version: 1,
+            requires: ["core.v1"],
+            canvas: SceneIRCanvas(width: 100, height: 100, fps: 30, frameCount: 1),
+            nodes: [
+                SceneIRNode(id: "root", ty: .group, in: 0, out: 1)
+            ],
+            renderOrder: ["root"],
+            resources: nil
+        )
+
+        let compiledAnimations: [String: SceneIR] = ["anim-1": mockAnimSceneIR]
+
+        // Compile with animation
+        let result = TemplateToSceneIRCompiler.compile(
+            template: template,
+            compiledAnimations: compiledAnimations
+        )
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Compilation should succeed for durationFrames=1")
+            return
+        }
+
+        // 1. Verify canvas frameCount = 1
+        XCTAssertEqual(sceneIR.canvas.frameCount, 1, "Canvas frameCount should be 1")
+
+        // 2. Verify root node timing: in=0, out=1
+        let rootNode = sceneIR.nodes.first { $0.id == "root" }
+        XCTAssertNotNil(rootNode)
+        XCTAssertEqual(rootNode?.in, 0, "Root node in should be 0")
+        XCTAssertEqual(rootNode?.out, 1, "Root node out should be 1")
+
+        // 3. Verify precomp node timing: in=0, out=1
+        let pcNode = sceneIR.nodes.first { $0.id == "pc_block-1" }
+        XCTAssertNotNil(pcNode, "Precomp node should exist")
+        XCTAssertEqual(pcNode?.in, 0, "Precomp node in should be 0")
+        XCTAssertEqual(pcNode?.out, 1, "Precomp node out should be 1")
+
+        // 4. Verify mb_* node timing: in=0, out=1
+        let mbNode = sceneIR.nodes.first { $0.id == "mb_block-1" }
+        XCTAssertNotNil(mbNode)
+        XCTAssertEqual(mbNode?.in, 0, "MediaBlock node in should be 0")
+        XCTAssertEqual(mbNode?.out, 1, "MediaBlock node out should be 1")
+
+        // 5. Verify SceneIR passes validator (in < out for all nodes)
+        let validationResult = SceneIRValidator.validate(sceneIR)
+        switch validationResult {
+        case .success:
+            break // Expected - PASS
+        case .failure(let error):
+            XCTFail("SceneIR should pass validation for durationFrames=1: \(error.category): \(error.message)")
+        }
+    }
 }

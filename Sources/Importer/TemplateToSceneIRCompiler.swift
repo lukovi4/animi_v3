@@ -6,30 +6,74 @@ import SceneIR
 /// Compiler that transforms Template Scene into SceneIR skeleton.
 /// PR#3: Creates minimal valid SceneIR without Lottie or resources.
 /// PR#7: Adds image nodes and resources.images for each MediaBlock.
+/// PR#20: Adds precomp embedding for compiled Lottie animations.
+/// PR#20-fixup: Result API + precompKey contract.
 public enum TemplateToSceneIRCompiler {
 
-    /// Compiles a Template scene into SceneIR skeleton.
+    // MARK: - Precomp Key Contract (PR#20-fixup MUST-1)
+
+    /// PR#20-fixup: Single source of truth for precomp resource keys.
+    /// Contract:
+    /// - precompKey(animationId) = "anim_\(animationId)"
+    /// - precompNode.ref = precompKey(animationId)
+    /// - resources.precomps[precompNode.ref] MUST exist
+    public static func precompKey(for animationId: String) -> String {
+        return "anim_\(animationId)"
+    }
+
+    // MARK: - Public API
+
+    /// Compiles a Template scene into SceneIR skeleton (without animations).
     /// - Parameters:
     ///   - template: Validated Template.
     ///   - sceneId: Scene ID to compile. If nil, uses first scene.
-    /// - Returns: Valid SceneIR skeleton.
-    /// - Throws: ImportError on failure.
+    /// - Returns: `.success(SceneIR)` or `.failure(ImportError)`.
     public static func compile(
         template: Template,
         sceneId: String? = nil
-    ) throws -> SceneIR {
+    ) -> Result<SceneIR, ImportError> {
+        return compile(template: template, sceneId: sceneId, compiledAnimations: [:])
+    }
+
+    /// PR#20: Compiles a Template scene into SceneIR with embedded animation precomps.
+    /// - Parameters:
+    ///   - template: Validated Template.
+    ///   - sceneId: Scene ID to compile. If nil, uses first scene.
+    ///   - compiledAnimations: Map of animationId to compiled SceneIR (from Lottie).
+    /// - Returns: `.success(SceneIR)` or `.failure(ImportError)`.
+    public static func compile(
+        template: Template,
+        sceneId: String? = nil,
+        compiledAnimations: [String: SceneIR]
+    ) -> Result<SceneIR, ImportError> {
         // 1. Select scene
-        let scene = try selectScene(from: template, sceneId: sceneId)
+        let scene: Scene
+        switch selectScene(from: template, sceneId: sceneId) {
+        case .success(let s): scene = s
+        case .failure(let error): return .failure(error)
+        }
 
         // 2. Build animation bindings map from selected config
-        let animBindings = try buildAnimationBindings(for: scene)
+        let animBindings: [String: String]
+        switch buildAnimationBindings(for: scene) {
+        case .success(let b): animBindings = b
+        case .failure(let error): return .failure(error)
+        }
 
         // 3. Build canvas
+        // PR#20-fixup2: durationFrames contract
+        // Rule: scene.durationFrames = frameCount (number of frames, out is exclusive)
+        // - durationFrames >= 1 (enforced by TemplateValidator)
+        // - in = 0, out = durationFrames
+        // - Valid frames: 0..<durationFrames (e.g., durationFrames=90 → frames 0...89)
+        // - SceneIR validator requires in < out, so durationFrames >= 1 guarantees 0 < durationFrames
+        let frameCount = scene.durationFrames
+
         let canvas = SceneIRCanvas(
             width: template.canvas.width,
             height: template.canvas.height,
             fps: template.canvas.fps,
-            frameCount: scene.durationFrames
+            frameCount: frameCount
         )
 
         // 4. Build nodes
@@ -43,23 +87,34 @@ public enum TemplateToSceneIRCompiler {
             name: nil,
             tr: nil,
             in: 0,
-            out: scene.durationFrames,
+            out: frameCount,
             start: nil,
             payload: nil,
             ext: nil
         )
         nodes.append(rootNode)
 
-        // 4.2 MediaBlock container nodes + image nodes
+        // 4.2 MediaBlock container nodes + image nodes + precomp nodes
         var imageResources: [String: ImageResource] = [:]
         for block in scene.mediaBlocks {
-            let animId = try getAnimationId(for: block.id, bindings: animBindings, scene: scene)
-            let mbNode = buildMediaBlockNode(block: block, animId: animId, frameCount: scene.durationFrames)
+            let animId: String
+            switch getAnimationId(for: block.id, bindings: animBindings, scene: scene) {
+            case .success(let id): animId = id
+            case .failure(let error): return .failure(error)
+            }
+
+            let mbNode = buildMediaBlockNode(block: block, animId: animId, frameCount: frameCount)
             nodes.append(mbNode)
 
             // PR#7: Add image node as child of mb_* node
-            let imgNode = buildImageNode(block: block, frameCount: scene.durationFrames)
+            let imgNode = buildImageNode(block: block, frameCount: frameCount)
             nodes.append(imgNode)
+
+            // PR#20-fixup: Add precomp node if animation exists in compiledAnimations
+            if compiledAnimations[animId] != nil {
+                let precompNode = buildPrecompNode(block: block, animId: animId, frameCount: frameCount)
+                nodes.append(precompNode)
+            }
 
             // PR#7: Add image resource
             let imgResource = buildImageResource(block: block)
@@ -67,13 +122,23 @@ public enum TemplateToSceneIRCompiler {
         }
 
         // 5. Build renderOrder (root first, then mb_* sorted by z asc, then by id)
-        // Note: img_* nodes are NOT in renderOrder - they render as children of mb_*
+        // Note: img_* and pc_* nodes are NOT in renderOrder - they render as children of mb_*
         let renderOrder = buildRenderOrder(mediaBlocks: scene.mediaBlocks)
 
         // 6. Build resources
+        // PR#20: Build precomps from compiled animations using precompKey contract
+        var precompResources: [String: PrecompResource]?
+        if !compiledAnimations.isEmpty {
+            precompResources = [:]
+            for (animationId, animSceneIR) in compiledAnimations {
+                let key = precompKey(for: animationId)
+                precompResources?[key] = PrecompResource(sceneIR: animSceneIR)
+            }
+        }
+
         let resources = SceneIRResources(
             images: imageResources.isEmpty ? nil : imageResources,
-            precomps: nil
+            precomps: precompResources
         )
 
         // 7. Assemble SceneIR
@@ -86,7 +151,7 @@ public enum TemplateToSceneIRCompiler {
             resources: resources
         )
 
-        return sceneIR
+        return .success(sceneIR)
     }
 
     // MARK: - Private Helpers
@@ -94,35 +159,35 @@ public enum TemplateToSceneIRCompiler {
     private static func selectScene(
         from template: Template,
         sceneId: String?
-    ) throws -> Scene {
+    ) -> Result<Scene, ImportError> {
         if let sceneId = sceneId {
             // Find scene by ID
             guard let scene = template.scenes.first(where: { $0.sceneId == sceneId }) else {
-                throw ImportError.templateInvalid(
+                return .failure(.templateInvalid(
                     message: "scene '\(sceneId)' not found"
-                )
+                ))
             }
-            return scene
+            return .success(scene)
         } else {
             // Use first scene
             guard let scene = template.scenes.first else {
-                throw ImportError.templateInvalid(
+                return .failure(.templateInvalid(
                     message: "template must contain at least 1 scene"
-                )
+                ))
             }
-            return scene
+            return .success(scene)
         }
     }
 
     /// Builds animation bindings map [blockId: animationId] from selected config.
-    private static func buildAnimationBindings(for scene: Scene) throws -> [String: String] {
+    private static func buildAnimationBindings(for scene: Scene) -> Result<[String: String], ImportError> {
         // Find selected config
         guard let config = scene.animationConfigurations.first(where: {
             $0.id == scene.selectedAnimationConfiguration
         }) else {
-            throw ImportError.bindingInvalid(
+            return .failure(.bindingInvalid(
                 message: "binding: selected animation configuration '\(scene.selectedAnimationConfiguration)' not found in scene '\(scene.sceneId)'"
-            )
+            ))
         }
 
         // Build blockId -> animationId map
@@ -130,7 +195,7 @@ public enum TemplateToSceneIRCompiler {
         for binding in config.blocks {
             bindings[binding.blockId] = binding.animationId
         }
-        return bindings
+        return .success(bindings)
     }
 
     /// Gets animation ID for a block from bindings map.
@@ -138,13 +203,13 @@ public enum TemplateToSceneIRCompiler {
         for blockId: String,
         bindings: [String: String],
         scene: Scene
-    ) throws -> String {
+    ) -> Result<String, ImportError> {
         guard let animId = bindings[blockId] else {
-            throw ImportError.bindingInvalid(
+            return .failure(.bindingInvalid(
                 message: "binding: missing animation binding for block '\(blockId)' in selected config '\(scene.selectedAnimationConfiguration)'"
-            )
+            ))
         }
-        return animId
+        return .success(animId)
     }
 
     private static func buildMediaBlockNode(
@@ -244,6 +309,42 @@ public enum TemplateToSceneIRCompiler {
             start: nil,
             payload: .image(ImagePayload(res: resourceId)),
             ext: ext
+        )
+    }
+
+    /// PR#20-fixup: Builds precomp node for embedded animation.
+    /// Uses precompKey contract for ref to ensure resources.precomps[ref] exists.
+    /// PR#18 spec: precomp nodes MUST have time field (constant 0.0 in v1).
+    private static func buildPrecompNode(
+        block: MediaBlock,
+        animId: String,
+        frameCount: Int
+    ) -> SceneIRNode {
+        let nodeId = "pc_\(block.id)"
+        let parentId = "mb_\(block.id)"
+        let ref = precompKey(for: animId)
+
+        // Precomp nodes need transform
+        let transform = NodeTransform(
+            p: TrackVec2.constant([0, 0]),
+            r: TrackFloat.constant(0),
+            s: TrackVec2.constant([1, 1]),
+            a: nil,
+            o: TrackFloat.constant(1)
+        )
+
+        return SceneIRNode(
+            id: nodeId,
+            ty: .precomp,
+            parent: parentId,
+            name: nil,
+            tr: transform,
+            in: 0,
+            out: frameCount,
+            start: nil,
+            payload: .precomp(PrecompPayload(ref: ref)),
+            ext: nil,
+            time: TrackFloat.constant(0)  // PR#18: required for precomp nodes
         )
     }
 

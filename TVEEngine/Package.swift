@@ -45,9 +45,10 @@ let package = Package(
         ),
 
         // Importer - import pipeline (stub for PR#1)
+        // PR#20: Added LottieImport dependency for TemplateSmokeRunner
         .target(
             name: "Importer",
-            dependencies: ["CoreTypes", "TemplateSpec", "SceneIR"],
+            dependencies: ["CoreTypes", "TemplateSpec", "SceneIR", "LottieImport"],
             path: "Sources/Importer"
         ),
 
@@ -82,9 +83,9 @@ let package = Package(
 
         .testTarget(
             name: "ImporterTests",
-            dependencies: ["Importer", "SceneIR", "TemplateSpec", "CoreTypes"],
+            dependencies: ["Importer", "SceneIR", "TemplateSpec", "CoreTypes", "LottieImport"],
             path: "Tests/ImporterTests",
-            resources: [.copy("Fixtures")]
+            resources: [.copy("Fixtures"), .copy("RealInputs")]
         ),
 
         .testTarget(

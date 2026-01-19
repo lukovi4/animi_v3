@@ -1,0 +1,19 @@
+{
+    "inputs": [
+        {
+            "folder": "template_pass",
+            "expect": "PASS",
+            "note": "PR#20: Valid template with image + Lottie animation"
+        },
+        {
+            "folder": "template_missing_lottie",
+            "expect": "FAIL",
+            "note": "PR#20: Template references non-existent Lottie file -> ANIMATION_MISSING"
+        },
+        {
+            "folder": "template_lottie_markers",
+            "expect": "FAIL",
+            "note": "PR#20: Template with Lottie containing markers -> LOTTIE_UNSUPPORTED"
+        }
+    ]
+}

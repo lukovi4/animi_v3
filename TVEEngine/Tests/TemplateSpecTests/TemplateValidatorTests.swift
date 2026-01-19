@@ -245,6 +245,7 @@ final class TemplateValidatorTests: XCTestCase {
     // MARK: - Sanity Check Tests
 
     func testZeroDurationFrames() throws {
+        // PR#20-fixup2: durationFrames must be >= 1
         let template = try parseTemplate("invalid_zero_duration")
         let result = TemplateValidator.validate(template)
 
@@ -253,7 +254,7 @@ final class TemplateValidatorTests: XCTestCase {
             XCTFail("Expected TEMPLATE_INVALID error for zero durationFrames")
         case .failure(let error):
             XCTAssertEqual(error.category, "TEMPLATE_INVALID")
-            XCTAssertTrue(error.message.contains("durationFrames must be > 0"))
+            XCTAssertTrue(error.message.contains("durationFrames must be >= 1"))
         }
     }
 

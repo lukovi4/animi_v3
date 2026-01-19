@@ -132,10 +132,15 @@ public enum TemplateValidator {
 
     // MARK: - Scene Duration Validation
 
+    /// PR#20-fixup2: durationFrames contract validation
+    /// Rule: durationFrames = frameCount (number of frames, out is exclusive)
+    /// - durationFrames >= 1 (at least one frame)
+    /// - SceneIR nodes use in=0, out=durationFrames
+    /// - SceneIR validator requires in < out, so durationFrames >= 1 guarantees validity
     private static func validateDurationFrames(_ scene: Scene) -> ImportError? {
-        guard scene.durationFrames > 0 else {
+        guard scene.durationFrames >= 1 else {
             return .templateInvalid(
-                message: "durationFrames must be > 0 in scene '\(scene.sceneId)'"
+                message: "durationFrames must be >= 1 in scene '\(scene.sceneId)'"
             )
         }
         return nil
