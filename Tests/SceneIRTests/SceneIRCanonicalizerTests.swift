@@ -41,7 +41,8 @@ final class SceneIRCanonicalizerTests: XCTestCase {
 
     // MARK: - RenderOrder Tests
 
-    func testRenderOrderGeneratedWhenEmpty() throws {
+    /// PR#18: Canonicalizer no longer auto-generates renderOrder
+    func testRenderOrderPreservedWhenEmpty() throws {
         let sceneIR = try parseSceneIR("valid_unsorted_for_canonicalization")
 
         // Original renderOrder is empty
@@ -49,8 +50,8 @@ final class SceneIRCanonicalizerTests: XCTestCase {
 
         let canonicalized = SceneIRCanonicalizer.canonicalize(sceneIR)
 
-        // After canonicalization: renderOrder is generated from sorted nodes
-        XCTAssertEqual(canonicalized.renderOrder, ["a-node", "m-node", "z-node"])
+        // PR#18: After canonicalization, empty renderOrder stays empty
+        XCTAssertTrue(canonicalized.renderOrder.isEmpty)
     }
 
     func testRenderOrderPreservedWhenNotEmpty() throws {

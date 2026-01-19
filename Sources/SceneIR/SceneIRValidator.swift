@@ -131,11 +131,12 @@ public enum SceneIRValidator {
         }
 
         // Validate in/out range (if specified)
+        // PR#18: in must be strictly less than out (no zero-duration nodes)
         if let inFrame = node.in, let outFrame = node.out {
-            // in <= out
-            guard inFrame <= outFrame else {
+            // in < out (strictly)
+            guard inFrame < outFrame else {
                 return .templateInvalid(
-                    message: "sceneir: node '\(node.id)' has in (\(inFrame)) > out (\(outFrame))"
+                    message: "sceneir: node '\(node.id)' has in (\(inFrame)) >= out (\(outFrame))"
                 )
             }
         }
@@ -212,6 +213,20 @@ public enum SceneIRValidator {
                         message: "sceneir: precomp node '\(node.id)' references non-existent precomp '\(precompPayload.ref)'"
                     )
                 }
+            }
+            // PR#18: Precomp node MUST have time field, and it must be constant 0.0
+            guard let time = node.time else {
+                return .templateInvalid(
+                    message: "sceneir: precomp node '\(node.id)' missing required 'time' field"
+                )
+            }
+            // time must be constant (t == "float", v == 0.0, k == nil)
+            guard time.t == "float",
+                  time.v == 0.0,
+                  time.k == nil || time.k!.isEmpty else {
+                return .templateInvalid(
+                    message: "sceneir: precomp node '\(node.id)' time must be constant 0.0"
+                )
             }
 
         case .shape:

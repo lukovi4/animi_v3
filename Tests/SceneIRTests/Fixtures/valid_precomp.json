@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "requires": ["core.v1"],
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "frameCount": 300
+  },
+  "nodes": [
+    {
+      "id": "precomp-1",
+      "ty": "precomp",
+      "ref": "pc_001",
+      "time": { "t": "float", "v": 0.0 }
+    }
+  ],
+  "renderOrder": ["precomp-1"],
+  "resources": {
+    "precomps": {
+      "pc_001": {
+        "sceneIR": {
+          "version": 1,
+          "requires": ["core.v1"],
+          "canvas": { "width": 1080, "height": 1920, "fps": 30, "frameCount": 100 },
+          "nodes": [],
+          "renderOrder": []
+        }
+      }
+    }
+  }
+}

@@ -341,18 +341,65 @@ final class LottieImportTests: XCTestCase {
         }
     }
 
-    /// Test that animated mask paths return LOTTIE_UNSUPPORTED error
-    func testCompileLottie_AnimatedMaskPath_ReturnsLottieUnsupported() throws {
+    /// PR#18: Test that animated mask paths are now supported
+    func testCompileLottie_AnimatedMaskPath_Success() throws {
         let animation = try loadLottie("lottie_animated_mask")
         let result = LottieToSceneIRCompiler.compile(animation)
 
-        guard case .failure(let error) = result else {
-            XCTFail("Expected failure for animated mask path")
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success for animated mask path, got: \(result)")
             return
         }
 
-        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
-        XCTAssertTrue(error.message.contains("animated mask path"))
+        // Find node with masks
+        let nodeWithMasks = sceneIR.nodes.first { $0.masks != nil && !$0.masks!.isEmpty }
+        XCTAssertNotNil(nodeWithMasks, "Should have at least one node with masks")
+
+        guard let masks = nodeWithMasks?.masks, let mask = masks.first else {
+            XCTFail("Masks should not be nil")
+            return
+        }
+
+        // Animated mask path should have keyframes, not constant value
+        XCTAssertNil(mask.path.v, "Animated mask should have no constant value")
+        XCTAssertNotNil(mask.path.k, "Animated mask should have keyframes")
+        XCTAssertEqual(mask.path.k?.count, 2, "Should have 2 keyframes (from fixture)")
+
+        // PR#18-fixup: Verify frame values (existing fixture has ip=0, so frames should equal t values)
+        XCTAssertEqual(mask.path.k?[0].f, 0, "First keyframe should be at frame 0")
+        XCTAssertEqual(mask.path.k?[1].f, 30, "Second keyframe should be at frame 30")
+    }
+
+    /// PR#18-fixup: Verify frame offset when ip != 0
+    func testCompileLottie_AnimatedMaskPath_NonzeroIP_FrameOffset() throws {
+        let animation = try loadLottie("lottie_animated_mask_nonzero_ip")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let mask = sceneIR.nodes.first { $0.masks != nil }?.masks?.first
+        XCTAssertNotNil(mask?.path.k, "Should have keyframes")
+
+        // ip=10, t=[10,40] → frames should be [0,30]
+        XCTAssertEqual(mask?.path.k?[0].f, 0, "Frame should be t(10) - ip(10) = 0")
+        XCTAssertEqual(mask?.path.k?[1].f, 30, "Frame should be t(40) - ip(10) = 30")
+    }
+
+    /// PR#18-fixup: Missing shape data should return ANIMATION_INVALID
+    func testCompileLottie_AnimatedMaskPath_MissingShape_ReturnsAnimationInvalid() throws {
+        let animation = try loadLottie("lottie_animated_mask_missing_shape")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .failure(let error) = result else {
+            XCTFail("Expected failure for missing shape data")
+            return
+        }
+
+        XCTAssertEqual(error.category, "ANIMATION_INVALID")
+        XCTAssertTrue(error.message.contains("missing shape data"))
     }
 
     // MARK: - C2: RenderOrder Exact Array Test

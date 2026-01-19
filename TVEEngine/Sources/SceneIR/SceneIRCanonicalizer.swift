@@ -10,7 +10,7 @@ public enum SceneIRCanonicalizer {
     ///
     /// Rules:
     /// 1. nodes sorted by id (lexicographically)
-    /// 2. renderOrder: if empty, generate from nodes sorted by id; otherwise preserve as-is
+    /// 2. renderOrder: preserved as-is (PR#18: no auto-generation)
     /// 3. keyframes sorted by frame
     public static func canonicalize(_ sceneIR: SceneIR) -> SceneIR {
         var result = sceneIR
@@ -21,11 +21,8 @@ public enum SceneIRCanonicalizer {
         // 2. Canonicalize keyframes within each node
         result.nodes = result.nodes.map { canonicalizeNode($0) }
 
-        // 3. Generate renderOrder if empty, otherwise preserve
-        if sceneIR.renderOrder.isEmpty {
-            result.renderOrder = result.nodes.map { $0.id }
-        }
-        // If renderOrder is not empty, we preserve it as-is (per tech lead requirement)
+        // PR#18: renderOrder is preserved as-is, no auto-generation
+        // (renderOrder is managed by the compiler, not the canonicalizer)
 
         return result
     }

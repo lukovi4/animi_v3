@@ -142,6 +142,21 @@ final class SceneIRValidatorTests: XCTestCase {
         }
     }
 
+    /// PR#18: Test that in == out is now invalid (zero-duration nodes forbidden)
+    func testInvalidInEqualOut() throws {
+        let sceneIR = try parseSceneIR("invalid_in_equal_out")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for in == out")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("in"))
+            XCTAssertTrue(error.message.contains("out"))
+        }
+    }
+
     // MARK: - RenderOrder Tests
 
     func testRenderOrderMissingId() throws {
@@ -251,6 +266,48 @@ final class SceneIRValidatorTests: XCTestCase {
             break // Expected
         case .failure(let error):
             XCTFail("Expected valid shape, got error: \(error)")
+        }
+    }
+
+    // MARK: - PR#18: Precomp Time Tests
+
+    func testPrecompMissingTime() throws {
+        let sceneIR = try parseSceneIR("invalid_precomp_missing_time")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for precomp missing time")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("precomp"))
+            XCTAssertTrue(error.message.contains("time"))
+        }
+    }
+
+    func testPrecompInvalidTime() throws {
+        let sceneIR = try parseSceneIR("invalid_precomp_invalid_time")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for precomp with invalid time")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("precomp"))
+            XCTAssertTrue(error.message.contains("time"))
+        }
+    }
+
+    func testValidPrecomp() throws {
+        let sceneIR = try parseSceneIR("valid_precomp")
+        let result = SceneIRValidator.validate(sceneIR)
+
+        switch result {
+        case .success:
+            break // Expected
+        case .failure(let error):
+            XCTFail("Expected valid precomp, got error: \(error)")
         }
     }
 

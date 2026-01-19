@@ -341,18 +341,29 @@ final class LottieImportTests: XCTestCase {
         }
     }
 
-    /// Test that animated mask paths return LOTTIE_UNSUPPORTED error
-    func testCompileLottie_AnimatedMaskPath_ReturnsLottieUnsupported() throws {
+    /// PR#18: Test that animated mask paths are now supported
+    func testCompileLottie_AnimatedMaskPath_Success() throws {
         let animation = try loadLottie("lottie_animated_mask")
         let result = LottieToSceneIRCompiler.compile(animation)
 
-        guard case .failure(let error) = result else {
-            XCTFail("Expected failure for animated mask path")
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success for animated mask path, got: \(result)")
             return
         }
 
-        XCTAssertEqual(error.category, "LOTTIE_UNSUPPORTED")
-        XCTAssertTrue(error.message.contains("animated mask path"))
+        // Find node with masks
+        let nodeWithMasks = sceneIR.nodes.first { $0.masks != nil && !$0.masks!.isEmpty }
+        XCTAssertNotNil(nodeWithMasks, "Should have at least one node with masks")
+
+        guard let masks = nodeWithMasks?.masks, let mask = masks.first else {
+            XCTFail("Masks should not be nil")
+            return
+        }
+
+        // Animated mask path should have keyframes, not constant value
+        XCTAssertNil(mask.path.v, "Animated mask should have no constant value")
+        XCTAssertNotNil(mask.path.k, "Animated mask should have keyframes")
+        XCTAssertEqual(mask.path.k?.count, 2, "Should have 2 keyframes (from fixture)")
     }
 
     // MARK: - C2: RenderOrder Exact Array Test

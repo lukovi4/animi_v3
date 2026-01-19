@@ -63,7 +63,7 @@ public enum NodeType: String, Codable, Equatable {
 // MARK: - Node
 
 /// SceneIR node - единая структура для всех типов нод.
-/// Type-specific поля (res/ref/path/fill) читаются из корня ноды, не из вложенного payload объекта.
+/// Type-specific поля (res/ref/path/fill/time) читаются из корня ноды, не из вложенного payload объекта.
 public struct SceneIRNode: Equatable {
     public let id: String
     public let ty: NodeType
@@ -95,6 +95,11 @@ public struct SceneIRNode: Equatable {
     /// Extension data (ignored in v1, placeholder).
     public let ext: [String: String]?
 
+    /// Time track for precomp nodes. Required for ty == .precomp.
+    /// In v1, must be constant 0.0 (no time remapping).
+    /// PR#18: Added per SceneIR Spec v1.
+    public let time: TrackFloat?
+
     public init(
         id: String,
         ty: NodeType,
@@ -107,7 +112,8 @@ public struct SceneIRNode: Equatable {
         payload: NodePayload? = nil,
         masks: [Mask]? = nil,
         matte: TrackMatte? = nil,
-        ext: [String: String]? = nil
+        ext: [String: String]? = nil,
+        time: TrackFloat? = nil
     ) {
         self.id = id
         self.ty = ty
@@ -121,6 +127,7 @@ public struct SceneIRNode: Equatable {
         self.masks = masks
         self.matte = matte
         self.ext = ext
+        self.time = time
     }
 
     // Custom CodingKeys - type-specific fields are in node root
@@ -133,6 +140,7 @@ public struct SceneIRNode: Equatable {
         // Type-specific fields (read from node root based on ty)
         case res   // for image
         case ref   // for precomp
+        case time  // for precomp (PR#18)
         case path  // for shape
         case fill  // for shape
     }
@@ -165,6 +173,7 @@ extension SceneIRNode: Codable {
             } else {
                 payload = nil
             }
+            time = nil
 
         case .precomp:
             if let ref = try container.decodeIfPresent(String.self, forKey: .ref) {
@@ -172,6 +181,8 @@ extension SceneIRNode: Codable {
             } else {
                 payload = nil
             }
+            // PR#18: decode time for precomp
+            time = try container.decodeIfPresent(TrackFloat.self, forKey: .time)
 
         case .shape:
             let path = try container.decodeIfPresent(TrackPath.self, forKey: .path)
@@ -181,9 +192,11 @@ extension SceneIRNode: Codable {
             } else {
                 payload = nil
             }
+            time = nil
 
         case .group, .null:
             payload = nil
+            time = nil
         }
     }
 
@@ -210,6 +223,8 @@ extension SceneIRNode: Codable {
                 try container.encode(imagePayload.res, forKey: .res)
             case .precomp(let precompPayload):
                 try container.encode(precompPayload.ref, forKey: .ref)
+                // PR#18: encode time for precomp
+                try container.encodeIfPresent(time, forKey: .time)
             case .shape(let shapePayload):
                 try container.encodeIfPresent(shapePayload.path, forKey: .path)
                 try container.encodeIfPresent(shapePayload.fill, forKey: .fill)

@@ -139,7 +139,7 @@ public enum LottieToSceneIRCompiler {
 
         // Build masks
         let masks: [Mask]?
-        switch buildMasks(layer.masksProperties) {
+        switch buildMasks(layer.masksProperties, ip: animation.ip) {
         case .success(let m):
             masks = m
         case .failure(let error):
@@ -160,6 +160,9 @@ public enum LottieToSceneIRCompiler {
             return .failure(error)
         }
 
+        // PR#18: time is required for precomp nodes (constant 0.0 in v1)
+        let time: TrackFloat? = (nodeType == .precomp) ? TrackFloat.constant(0.0) : nil
+
         let node = SceneIRNode(
             id: nodeId,
             ty: nodeType,
@@ -172,7 +175,8 @@ public enum LottieToSceneIRCompiler {
             payload: payload,
             masks: masks,
             matte: matte,
-            ext: nil
+            ext: nil,
+            time: time
         )
 
         return .success(node)
@@ -452,12 +456,12 @@ public enum LottieToSceneIRCompiler {
 
     // MARK: - Masks
 
-    private static func buildMasks(_ lottieMasks: [LottieMask]?) -> Result<[Mask]?, ImportError> {
+    private static func buildMasks(_ lottieMasks: [LottieMask]?, ip: Float) -> Result<[Mask]?, ImportError> {
         guard let masks = lottieMasks, !masks.isEmpty else { return .success(nil) }
 
         var result: [Mask] = []
         for mask in masks {
-            switch buildMaskPath(mask.pt) {
+            switch buildMaskPath(mask.pt, ip: ip) {
             case .success(let path):
                 guard let path = path else { continue }
 
@@ -478,14 +482,80 @@ public enum LottieToSceneIRCompiler {
         return .success(result.isEmpty ? nil : result)
     }
 
-    private static func buildMaskPath(_ property: LottieAnimatedProperty?) -> Result<TrackPath?, ImportError> {
+    private static func buildMaskPath(_ property: LottieAnimatedProperty?, ip: Float) -> Result<TrackPath?, ImportError> {
         guard let prop = property, let value = prop.k else { return .success(nil) }
 
-        // PR#10.1 requirement E: animated mask paths are not supported
+        // PR#18: Support animated mask paths
         if prop.isAnimated {
-            return .failure(.lottieUnsupported(
-                message: "lottie: animated mask path is not supported"
-            ))
+            guard case .keyframes(let keyframes) = value else {
+                return .failure(.animationInvalid(
+                    message: "lottie: animated mask path has no keyframes"
+                ))
+            }
+
+            // Collect path keyframes
+            var sceneKeyframes: [KeyframePath] = []
+            var referenceVertexCount: Int?
+
+            for (index, kf) in keyframes.enumerated() {
+                // PR#18-fixup: Missing shape data is an error, not skippable
+                guard let shapeData = kf.s?.asShape else {
+                    return .failure(.animationInvalid(
+                        message: "lottie: animated mask path keyframe \(index) missing shape data"
+                    ))
+                }
+
+                guard let vertices = shapeData.v, !vertices.isEmpty else {
+                    return .failure(.animationInvalid(
+                        message: "lottie: mask path keyframe has no vertices"
+                    ))
+                }
+
+                // PR#18: Validate morph topology - all keyframes must have same vertex count
+                if let refCount = referenceVertexCount {
+                    if vertices.count != refCount {
+                        return .failure(.lottieUnsupported(
+                            message: "lottie: animated mask path morph topology mismatch (kf 0 has \(refCount) pts, kf \(index) has \(vertices.count) pts)"
+                        ))
+                    }
+                } else {
+                    referenceVertexCount = vertices.count
+                }
+
+                // PR#18-fixup: Validate i/o tangent counts if present
+                if let inTangents = shapeData.i, inTangents.count != vertices.count {
+                    return .failure(.lottieUnsupported(
+                        message: "lottie: mask path topology mismatch: i.count (\(inTangents.count)) != v.count (\(vertices.count))"
+                    ))
+                }
+                if let outTangents = shapeData.o, outTangents.count != vertices.count {
+                    return .failure(.lottieUnsupported(
+                        message: "lottie: mask path topology mismatch: o.count (\(outTangents.count)) != v.count (\(vertices.count))"
+                    ))
+                }
+
+                let pathValue = PathValue(
+                    c: shapeData.c ?? false,
+                    p: vertices,
+                    i: shapeData.i ?? vertices.map { _ in [0.0, 0.0] },
+                    o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
+                )
+
+                // PR#18-fixup: Convert frame from Lottie timeline to scene timeline
+                let frame = max(0, Int((kf.t ?? 0) - ip))
+                let easing = buildEasing(kf.i, kf.o)
+                let hold = kf.h == 1 ? true : nil
+
+                sceneKeyframes.append(KeyframePath(f: frame, v: pathValue, h: hold, e: easing))
+            }
+
+            if sceneKeyframes.isEmpty {
+                return .failure(.animationInvalid(
+                    message: "lottie: animated mask path has no valid keyframes"
+                ))
+            }
+
+            return .success(TrackPath(t: "path", v: nil, k: sceneKeyframes))
         }
 
         // Constant path - parse shape data
@@ -506,10 +576,25 @@ public enum LottieToSceneIRCompiler {
             )
             return .success(TrackPath(t: "path", v: pathValue, k: nil))
 
-        case .keyframes:
-            // This shouldn't happen for non-animated property, but handle it
-            return .failure(.lottieUnsupported(
-                message: "lottie: animated mask path is not supported"
+        case .keyframes(let keyframes):
+            // Non-animated but has keyframes format - treat as single keyframe constant
+            if let first = keyframes.first, let shapeData = first.s?.asShape {
+                guard let vertices = shapeData.v, !vertices.isEmpty else {
+                    return .failure(.animationInvalid(
+                        message: "lottie: mask path has no vertices"
+                    ))
+                }
+
+                let pathValue = PathValue(
+                    c: shapeData.c ?? false,
+                    p: vertices,
+                    i: shapeData.i ?? vertices.map { _ in [0.0, 0.0] },
+                    o: shapeData.o ?? vertices.map { _ in [0.0, 0.0] }
+                )
+                return .success(TrackPath(t: "path", v: pathValue, k: nil))
+            }
+            return .failure(.animationInvalid(
+                message: "lottie: invalid mask path keyframe format"
             ))
 
         default:
