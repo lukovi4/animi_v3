@@ -317,4 +317,19 @@ final class TemplateValidatorTests: XCTestCase {
             XCTAssertTrue(error.message.contains("slotRect.h must be > 0"))
         }
     }
+
+    // MARK: - PR#25: cornerRadius Validation
+
+    func testNegativeCornerRadius() throws {
+        let template = try parseTemplate("invalid_negative_corner_radius")
+        let result = TemplateValidator.validate(template)
+
+        switch result {
+        case .success:
+            XCTFail("Expected TEMPLATE_INVALID error for negative cornerRadius")
+        case .failure(let error):
+            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
+            XCTAssertTrue(error.message.contains("cornerRadius must be >= 0"))
+        }
+    }
 }

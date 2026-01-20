@@ -178,6 +178,12 @@ public enum TemplateValidator {
                     message: "slotRect.h must be > 0 for mediaBlock '\(block.id)' in scene '\(scene.sceneId)'"
                 )
             }
+            // PR#25: cornerRadius must be >= 0 (nil is ok, means 0)
+            if let cr = block.cornerRadius, cr < 0 {
+                return .templateInvalid(
+                    message: "cornerRadius must be >= 0 for mediaBlock '\(block.id)' in scene '\(scene.sceneId)'"
+                )
+            }
         }
         return nil
     }

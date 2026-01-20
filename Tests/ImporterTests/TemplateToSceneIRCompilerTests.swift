@@ -694,4 +694,36 @@ final class TemplateToSceneIRCompilerTests: XCTestCase {
             "img_block-1 (index \(imgIndex)) should come before pc_block-1 (index \(pcIndex))"
         )
     }
+
+    // MARK: - PR#25: cornerRadius → ext["slotR"]
+
+    func testCornerRadius_AddsSlotRToExt() throws {
+        let data = try loadFixture("template_corner_radius")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Find mb_block-1 node
+        let mbNode = sceneIR.nodes.first { $0.id == "mb_block-1" }
+        XCTAssertNotNil(mbNode, "mb_block-1 should exist")
+
+        // Check ext["slotR"] = "20"
+        let slotR = mbNode?.ext?["slotR"]
+        XCTAssertNotNil(slotR, "ext should contain slotR")
+        XCTAssertEqual(slotR, "20", "slotR should be 20")
+    }
+
+    func testCornerRadius_Zero_NoSlotRInExt() throws {
+        // Use existing fixture without cornerRadius (defaults to 0)
+        let data = try loadFixture("template_fit_cover")
+
+        let sceneIR = try TemplateImporter.compileSceneIR(from: data)
+
+        // Find mb_block-1 node
+        let mbNode = sceneIR.nodes.first { $0.id == "mb_block-1" }
+        XCTAssertNotNil(mbNode, "mb_block-1 should exist")
+
+        // ext should NOT contain slotR when cornerRadius is 0
+        let slotR = mbNode?.ext?["slotR"]
+        XCTAssertNil(slotR, "ext should NOT contain slotR when cornerRadius is 0")
+    }
 }

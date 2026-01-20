@@ -258,13 +258,17 @@ public enum TemplateToSceneIRCompiler {
         )
 
         // Build ext with slotRect values and animId
-        let ext: [String: String] = [
+        // PR#25: Add slotR only if cornerRadius > 0
+        var ext: [String: String] = [
             "slotX": formatFloat(block.slotRect.x),
             "slotY": formatFloat(block.slotRect.y),
             "slotW": formatFloat(block.slotRect.w),
             "slotH": formatFloat(block.slotRect.h),
             "animId": animId
         ]
+        if block.effectiveCornerRadius > 0 {
+            ext["slotR"] = formatFloat(block.effectiveCornerRadius)
+        }
 
         return SceneIRNode(
             id: nodeId,
