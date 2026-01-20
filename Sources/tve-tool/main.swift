@@ -264,8 +264,6 @@ struct TVETool {
     // MARK: - Compile Commands
 
     static func compileTemplate(input inputPath: String, output outputPath: String, options: CompileOptions) {
-        // Note: mode validation is now done in CLIParser.parseCompileOptions
-
         let inputURL = URL(fileURLWithPath: inputPath)
         let outputURL = URL(fileURLWithPath: outputPath)
 
@@ -414,7 +412,6 @@ struct TVETool {
 
         compile-template options:
           --scene <sceneId>                     Scene to compile (default: first)
-          --mode selected|full                  Mode (full not supported in PR#3)
 
         Template bundle structure:
           <bundle>/

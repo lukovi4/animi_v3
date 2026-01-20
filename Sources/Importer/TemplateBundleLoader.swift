@@ -20,21 +20,16 @@ public enum TemplateBundleLoader {
     /// Template bundle structure:
     /// ```
     /// <bundle>/
-    ///   template.json          <- Main template file (required)
-    ///   animations/
-    ///     <animationId>.json   <- Lottie animation files
-    ///   images/
-    ///     <filename>           <- Image assets
+    ///   template.json              <- Main template file (required)
+    ///   <relative-path>            <- Resource files (animations, images)
     /// ```
+    ///
+    /// **PR#27:** Resource paths in `template.resources` are relative paths from bundle root.
+    /// Recommended convention: `animations/<file>.json`, `images/<file>.png`
+    /// but any relative path is allowed (no traversal, no absolute paths).
 
     /// Fixed filename for template in bundle root.
     public static let templateFilename = "template.json"
-
-    /// Subdirectory for animation files.
-    public static let animationsDir = "animations"
-
-    /// Subdirectory for image files.
-    public static let imagesDir = "images"
 
     // MARK: - Load Template
 
@@ -145,12 +140,22 @@ public enum TemplateBundleLoader {
     // MARK: - Path Validation
 
     /// Validates that a resource path is safe (no traversal, no absolute paths).
+    ///
+    /// **PR#27:** Validates path by components to avoid false positives (e.g., `a..b.json` is valid).
+    /// Rejects:
+    /// - Empty path
+    /// - Path components `.` or `..` (traversal)
+    /// - Backslash `\` (Windows path separator, security risk)
+    /// - Absolute paths: starts with `/` or `~`
+    /// - Windows drive letters: `C:` pattern (regex `^[A-Za-z]:`)
+    ///
     /// - Parameters:
     ///   - path: The relative path to validate.
     ///   - resourceType: "Image" or "Animation" for error messages.
     ///   - resourceId: Resource identifier for error messages.
     /// - Returns: ImportError if invalid, nil if valid.
-    private static func validateRelativePath(
+    /// PR#27: Made internal for testability
+    static func validateRelativePath(
         _ path: String,
         resourceType: String,
         resourceId: String
@@ -162,18 +167,45 @@ public enum TemplateBundleLoader {
             )
         }
 
-        // Reject path traversal (..)
-        if path.contains("..") {
+        // Reject backslash (Windows path separator, security/portability)
+        if path.contains("\\") {
             return .templateInvalid(
-                message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden traversal '..'"
+                message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden backslash '\\'"
             )
         }
 
-        // Reject absolute paths (starts with /, ~, or contains :)
-        if path.hasPrefix("/") || path.hasPrefix("~") || path.contains(":") {
+        // Reject absolute paths (starts with / or ~)
+        if path.hasPrefix("/") || path.hasPrefix("~") {
             return .templateInvalid(
                 message: "\(resourceType) '\(resourceId)' path '\(path)' must be relative, not absolute"
             )
+        }
+
+        // Reject Windows drive letters (e.g., C:, D:)
+        if path.count >= 2 {
+            let firstChar = path.first!
+            let secondChar = path[path.index(path.startIndex, offsetBy: 1)]
+            if secondChar == ":" && ((firstChar >= "A" && firstChar <= "Z") || (firstChar >= "a" && firstChar <= "z")) {
+                return .templateInvalid(
+                    message: "\(resourceType) '\(resourceId)' path '\(path)' must be relative, not absolute (Windows drive letter)"
+                )
+            }
+        }
+
+        // Reject path traversal by checking components (. and ..)
+        // Split by "/" manually (URL normalizes and removes . and ..)
+        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for component in components {
+            if component == ".." {
+                return .templateInvalid(
+                    message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden traversal '..'"
+                )
+            }
+            if component == "." {
+                return .templateInvalid(
+                    message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden component '.'"
+                )
+            }
         }
 
         return nil

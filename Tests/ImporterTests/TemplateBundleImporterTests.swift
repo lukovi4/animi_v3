@@ -200,7 +200,97 @@ struct TemplateBundleImporterTests {
         #expect(resources.images.isEmpty)
     }
 
-    // MARK: - PR#26-fixup2: Path Validation Tests
+    // MARK: - PR#27: Path Validation Unit Tests
+
+    @Test("validateRelativePath allows valid relative paths")
+    func testValidateRelativePath_ValidPaths() {
+        // Simple filename
+        #expect(TemplateBundleLoader.validateRelativePath("anim.json", resourceType: "Animation", resourceId: "a1") == nil)
+
+        // Relative path with subdirectory
+        #expect(TemplateBundleLoader.validateRelativePath("animations/anim.json", resourceType: "Animation", resourceId: "a1") == nil)
+
+        // Filename with dots (not traversal) - PR#27 fix
+        #expect(TemplateBundleLoader.validateRelativePath("a..b.json", resourceType: "Animation", resourceId: "a1") == nil)
+
+        // Filename with multiple dots
+        #expect(TemplateBundleLoader.validateRelativePath("file.name.with.dots.json", resourceType: "Animation", resourceId: "a1") == nil)
+
+        // Deep path
+        #expect(TemplateBundleLoader.validateRelativePath("a/b/c/file.json", resourceType: "Animation", resourceId: "a1") == nil)
+    }
+
+    @Test("validateRelativePath rejects path traversal (..)")
+    func testValidateRelativePath_RejectsTraversal() {
+        // Leading traversal
+        let err1 = TemplateBundleLoader.validateRelativePath("../anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("traversal") == true)
+
+        // Mid-path traversal
+        let err2 = TemplateBundleLoader.validateRelativePath("animations/../anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil)
+        #expect(err2?.message.contains("traversal") == true)
+
+        // Trailing traversal
+        let err3 = TemplateBundleLoader.validateRelativePath("animations/..", resourceType: "Animation", resourceId: "a1")
+        #expect(err3 != nil)
+        #expect(err3?.message.contains("traversal") == true)
+    }
+
+    @Test("validateRelativePath rejects dot component (.)")
+    func testValidateRelativePath_RejectsDotComponent() {
+        // Single dot as component
+        let err1 = TemplateBundleLoader.validateRelativePath("./anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains(".") == true)
+
+        // Mid-path dot
+        let err2 = TemplateBundleLoader.validateRelativePath("animations/./anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil)
+    }
+
+    @Test("validateRelativePath rejects absolute paths")
+    func testValidateRelativePath_RejectsAbsolutePaths() {
+        // Unix absolute
+        let err1 = TemplateBundleLoader.validateRelativePath("/etc/passwd", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("relative") == true)
+
+        // Home directory
+        let err2 = TemplateBundleLoader.validateRelativePath("~/.config/file", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil)
+        #expect(err2?.message.contains("relative") == true)
+    }
+
+    @Test("validateRelativePath rejects Windows drive letters")
+    func testValidateRelativePath_RejectsWindowsDriveLetter() {
+        // C: drive
+        let err1 = TemplateBundleLoader.validateRelativePath("C:anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("Windows drive letter") == true)
+
+        // D: drive with backslash
+        let err2 = TemplateBundleLoader.validateRelativePath("D:\\folder\\file.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil) // Will fail on backslash first
+    }
+
+    @Test("validateRelativePath rejects backslash")
+    func testValidateRelativePath_RejectsBackslash() {
+        // Windows-style path
+        let err1 = TemplateBundleLoader.validateRelativePath("animations\\anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("backslash") == true)
+    }
+
+    @Test("validateRelativePath rejects empty path")
+    func testValidateRelativePath_RejectsEmptyPath() {
+        let err = TemplateBundleLoader.validateRelativePath("", resourceType: "Animation", resourceId: "a1")
+        #expect(err != nil)
+        #expect(err?.message.contains("empty") == true)
+    }
+
+    // MARK: - PR#26-fixup2: Path Validation Integration Tests
 
     @Test("compile-template-bundle fails when animation path contains traversal (..)")
     func testCompileTemplateBundle_AnimationPathTraversal_Fails() throws {

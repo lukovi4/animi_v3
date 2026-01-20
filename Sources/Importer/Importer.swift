@@ -10,23 +10,12 @@ import SceneIR
 /// Import pipeline for Template Package → SceneIR.
 public enum TemplateImporter {
 
-    /// Import mode for animation configurations.
-    public enum ImportMode {
-        /// Import all configurations and animations.
-        case full
-        /// Import only selected configuration.
-        case selectedOnly
-    }
-
     /// Imports a template from JSON data.
-    /// - Parameters:
-    ///   - templateData: Raw JSON data of template.json.
-    ///   - mode: Import mode (default: full).
+    /// - Parameter templateData: Raw JSON data of template.json.
     /// - Returns: Parsed and validated Template.
     /// - Throws: ImportError on validation failure.
     public static func importTemplate(
-        from templateData: Data,
-        mode: ImportMode = .full
+        from templateData: Data
     ) throws -> Template {
         // Stage A1: Parse template.json
         let template: Template

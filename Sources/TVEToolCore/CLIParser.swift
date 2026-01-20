@@ -10,11 +10,9 @@ import CoreTypes
 /// Note: public for access from tve-tool executable, not exported as library API.
 public struct CompileOptions: Equatable {
     public var sceneId: String?
-    public var mode: String?
 
-    public init(sceneId: String? = nil, mode: String? = nil) {
+    public init(sceneId: String? = nil) {
         self.sceneId = sceneId
-        self.mode = mode
     }
 }
 
@@ -56,35 +54,6 @@ public enum CLIParser {
                     )
                 }
                 options.sceneId = value
-                i += 2
-
-            case "--mode":
-                // Require value
-                guard i + 1 < args.count else {
-                    throw ImportError.templateInvalid(
-                        message: "--mode requires a value"
-                    )
-                }
-                let value = args[i + 1]
-                // Value should not be another flag
-                if value.hasPrefix("--") {
-                    throw ImportError.templateInvalid(
-                        message: "--mode requires a value"
-                    )
-                }
-                // Validate mode value
-                switch value {
-                case "selected":
-                    options.mode = value
-                case "full":
-                    throw ImportError.templateInvalid(
-                        message: "mode 'full' not supported in PR#3"
-                    )
-                default:
-                    throw ImportError.templateInvalid(
-                        message: "unknown mode '\(value)'"
-                    )
-                }
                 i += 2
 
             default:

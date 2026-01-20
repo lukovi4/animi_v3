@@ -6,32 +6,16 @@ final class CLIParserTests: XCTestCase {
 
     // MARK: - Success Cases
 
-    func testParseOptions_ModeSelected_OK() throws {
-        let options = try CLIParser.parseCompileOptions(["--mode", "selected"])
-
-        XCTAssertEqual(options.mode, "selected")
-        XCTAssertNil(options.sceneId)
-    }
-
     func testParseOptions_SceneWithValue_OK() throws {
         let options = try CLIParser.parseCompileOptions(["--scene", "scene-1"])
 
         XCTAssertEqual(options.sceneId, "scene-1")
-        XCTAssertNil(options.mode)
-    }
-
-    func testParseOptions_BothOptions_OK() throws {
-        let options = try CLIParser.parseCompileOptions(["--scene", "scene-1", "--mode", "selected"])
-
-        XCTAssertEqual(options.sceneId, "scene-1")
-        XCTAssertEqual(options.mode, "selected")
     }
 
     func testParseOptions_EmptyArgs_OK() throws {
         let options = try CLIParser.parseCompileOptions([])
 
         XCTAssertNil(options.sceneId)
-        XCTAssertNil(options.mode)
     }
 
     // MARK: - Error Cases
@@ -43,18 +27,6 @@ final class CLIParserTests: XCTestCase {
         } catch let error as ImportError {
             XCTAssertEqual(error.category, "TEMPLATE_INVALID")
             XCTAssertTrue(error.message.contains("--scene requires a value"))
-        } catch {
-            XCTFail("Unexpected error type: \(error)")
-        }
-    }
-
-    func testParseOptions_ModeWithoutValue_ReturnsTemplateInvalid() {
-        do {
-            _ = try CLIParser.parseCompileOptions(["--mode"])
-            XCTFail("Expected error for --mode without value")
-        } catch let error as ImportError {
-            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
-            XCTAssertTrue(error.message.contains("--mode requires a value"))
         } catch {
             XCTFail("Unexpected error type: \(error)")
         }
@@ -73,26 +45,15 @@ final class CLIParserTests: XCTestCase {
         }
     }
 
-    func testParseOptions_ModeUnknown_ReturnsTemplateInvalid() {
+    // PR#27: --mode was removed, now treated as unknown option
+    func testParseOptions_ModeOption_ReturnsUnknownOption() {
         do {
-            _ = try CLIParser.parseCompileOptions(["--mode", "invalid"])
-            XCTFail("Expected error for unknown mode")
+            _ = try CLIParser.parseCompileOptions(["--mode", "selected"])
+            XCTFail("Expected error for removed --mode option")
         } catch let error as ImportError {
             XCTAssertEqual(error.category, "TEMPLATE_INVALID")
-            XCTAssertTrue(error.message.contains("unknown mode"))
-            XCTAssertTrue(error.message.contains("invalid"))
-        } catch {
-            XCTFail("Unexpected error type: \(error)")
-        }
-    }
-
-    func testParseOptions_ModeFull_ReturnsTemplateInvalid() {
-        do {
-            _ = try CLIParser.parseCompileOptions(["--mode", "full"])
-            XCTFail("Expected error for mode 'full'")
-        } catch let error as ImportError {
-            XCTAssertEqual(error.category, "TEMPLATE_INVALID")
-            XCTAssertTrue(error.message.contains("mode 'full' not supported"))
+            XCTAssertTrue(error.message.contains("unknown option"))
+            XCTAssertTrue(error.message.contains("--mode"))
         } catch {
             XCTFail("Unexpected error type: \(error)")
         }
