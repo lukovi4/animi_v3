@@ -7,9 +7,23 @@
 //  Updated PR#23-fixup: canvasScale at root level only (no per-node canvasScale)
 //  Updated PR#24: Clip MediaBlock content by slotRect (+ cornerRadius best-effort)
 //  Updated PR#28: Real shape path rendering (rectangle/ellipse/bezier)
+//  Updated PR#29: Masks + Track Matte visualization + epsilon cleanup
+//  Updated PR#30: Masks + Matte work inside MediaBlock clip path
+//  Updated PR#30-fixup2: Anchor-based localRect for correct mask alignment
 //
 
 import SwiftUI
+
+// MARK: - Constants
+
+/// PR#29: Epsilon for comparing near-zero tangent values.
+/// Used in buildCGPath to treat very small floats as zero (handles float conversion artifacts).
+private let tangentEpsilon: CGFloat = 1e-6
+
+/// PR#29: Debug flags for mask/matte visualization.
+/// Set to true to show mask outlines and matte overlays.
+private let debugMasks: Bool = true
+private let debugMattes: Bool = true
 import SceneIR
 
 // MARK: - Array Safe Subscript
@@ -70,16 +84,78 @@ struct PreviewCanvas: View {
                     // Build world transform cache
                     var worldTransformCache: [String: Mat3] = [:]
 
+                    // PR#29: Build set of matte node IDs (nodes that serve as matte for the next node)
+                    let matteNodeIds = self.buildMatteNodeIds()
+
                     // Draw in renderOrder (back to front)
                     // PR#24: Apply clipping for MediaBlock content (img_*/pc_* inside mb_*)
-                    for nodeId in sceneIR.renderOrder {
+                    // PR#29: Handle masks and track mattes
+                    // PR#30: Matte must work inside MediaBlock clip path
+                    var i = 0
+                    while i < sceneIR.renderOrder.count {
+                        let nodeId = sceneIR.renderOrder[i]
                         guard let node = nodeIndex[nodeId] else {
+                            i += 1
                             continue
                         }
 
-                        // PR#24: Check if this is MediaBlock content that needs clipping
-                        if let clipInfo = getMediaBlockClipInfo(for: node, cache: &worldTransformCache) {
-                            // Draw with slot clipping
+                        // PR#29: Check if this node is a matte for the next node (skip direct drawing)
+                        if matteNodeIds.contains(nodeId) {
+                            // This is a matte node - it will be drawn as part of the next node's compositing
+                            // In debug mode, show the matte overlay
+                            if debugMattes {
+                                let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
+                                drawMatteDebugOverlay(context: context, node: node, transform: worldTransform)
+                            }
+                            i += 1
+                            continue
+                        }
+
+                        // PR#30: First determine clipInfo (before checking matte)
+                        let clipInfo = getMediaBlockClipInfo(for: node, cache: &worldTransformCache)
+
+                        // PR#30-fixup2: Debug log for mask/anchor verification
+                        if debugMasks && nodeId.hasPrefix("pc_") {
+                            let masksCount = node.masks?.count ?? 0
+                            let anchor = node.tr?.a?.v
+                            let (size, _) = nodeVisualInfo(node)
+                            print("[PR#30-fixup2] \(nodeId): masks=\(masksCount), anchor=\(anchor ?? []), size=\(size)")
+                        }
+
+                        // PR#30: Check if this node has a track matte
+                        if let matte = node.matte,
+                           let matteNode = nodeIndex[matte.ref] {
+                            if let clipInfo = clipInfo {
+                                // PR#30-fixup: Matte + MediaBlock clip - combined handling
+                                // No matteTransform needed - computed inside using local-to-container
+                                drawNodeWithClipAndMatte(
+                                    context: context,
+                                    contentNode: node,
+                                    clipInfo: clipInfo,
+                                    matteNode: matteNode,
+                                    matteMode: matte.mode,
+                                    cache: &worldTransformCache
+                                )
+                            } else {
+                                // PR#29: Matte without clip - use existing method
+                                let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
+                                let matteTransform = computeWorldTransform(for: matteNode, cache: &worldTransformCache)
+                                drawNodeWithMatte(
+                                    context: context,
+                                    contentNode: node,
+                                    contentTransform: worldTransform,
+                                    matteNode: matteNode,
+                                    matteTransform: matteTransform,
+                                    matteMode: matte.mode
+                                )
+                            }
+                            i += 1
+                            continue
+                        }
+
+                        // No matte - check clip
+                        if let clipInfo = clipInfo {
+                            // PR#24/PR#30: Draw with slot clipping (now includes masks)
                             drawNodeWithClip(
                                 context: context,
                                 node: node,
@@ -89,8 +165,9 @@ struct PreviewCanvas: View {
                         } else {
                             // Draw normally (non-MediaBlock content)
                             let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
-                            drawNode(context: context, node: node, transform: worldTransform)
+                            drawNodeWithMasks(context: context, node: node, transform: worldTransform)
                         }
+                        i += 1
                     }
                 }
                 .frame(width: canvasSize.width, height: canvasSize.height)
@@ -117,6 +194,96 @@ struct PreviewCanvas: View {
             Text(label)
                 .foregroundColor(.secondary)
         }
+    }
+
+    // MARK: - PR#29: Matte Node Detection
+
+    /// Build set of node IDs that serve as matte for another node.
+    /// A node is a matte if any subsequent node in renderOrder references it via matte.ref.
+    private func buildMatteNodeIds() -> Set<String> {
+        var matteIds = Set<String>()
+        for nodeId in sceneIR.renderOrder {
+            guard let node = nodeIndex[nodeId],
+                  let matte = node.matte else {
+                continue
+            }
+            matteIds.insert(matte.ref)
+        }
+        return matteIds
+    }
+
+    // MARK: - PR#30: Mask Application Helper
+
+    /// Apply masks to context (sequential clip for add operation).
+    /// Returns true if any mask was applied, false if no masks or all skipped.
+    ///
+    /// PR#30: This helper is used by both drawNodeWithMasks() and drawNodeWithClip()
+    /// to avoid code duplication.
+    ///
+    /// - Parameters:
+    ///   - ctx: The graphics context to apply clips to (inout, must already be in local coords)
+    ///   - masks: The masks to apply
+    ///   - debugContext: Optional context for drawing debug overlays (in same coordinate space)
+    /// - Returns: true if at least one mask was applied
+    @discardableResult
+    private func applyMasks(
+        to ctx: inout GraphicsContext,
+        masks: [Mask],
+        debugContext: GraphicsContext? = nil
+    ) -> Bool {
+        var appliedAnyMask = false
+
+        for mask in masks {
+            guard mask.op == .add else {
+                // Non-add masks: skip but show in debug
+                if debugMasks, let debugCtx = debugContext {
+                    var dctx = debugCtx
+                    if let maskPath = mask.path.v {
+                        let cgPath = buildCGPath(from: maskPath)
+                        let swiftUIPath = Path(cgPath)
+                        // Draw dashed outline for unsupported mask
+                        dctx.stroke(
+                            swiftUIPath,
+                            with: .color(.yellow),
+                            style: StrokeStyle(lineWidth: 2, dash: [4, 4])
+                        )
+                    }
+                }
+                continue
+            }
+
+            // Build mask path and apply clip
+            guard let pathValue = mask.path.v else { continue }
+            let cgPath = buildCGPath(from: pathValue)
+            var swiftUIPath = Path(cgPath)
+
+            // Handle inverted mask via even-odd fill
+            if mask.isInverted {
+                // For inverted: create a large rect and subtract the mask path
+                // Use eoFill for proper inversion
+                let bounds = swiftUIPath.boundingRect
+                let largeRect = bounds.insetBy(dx: -10000, dy: -10000)
+                var invertedPath = Path(largeRect)
+                invertedPath.addPath(swiftUIPath)
+                swiftUIPath = invertedPath
+                ctx.clip(to: swiftUIPath, style: FillStyle(eoFill: true))
+            } else {
+                ctx.clip(to: swiftUIPath)
+            }
+            appliedAnyMask = true
+
+            // Debug: draw mask outline
+            if debugMasks, let debugCtx = debugContext {
+                var dctx = debugCtx
+                dctx.stroke(
+                    Path(cgPath),
+                    with: .color(.cyan),
+                    lineWidth: 1
+                )
+            }
+        }
+
+        return appliedAnyMask
     }
 
     // MARK: - PR#24: MediaBlock Clipping
@@ -188,6 +355,14 @@ struct PreviewCanvas: View {
     /// Uses container transform for clip rect, then node's local transform for content.
     ///
     /// PR#24-fixup: Placeholder draws slotPath (clipRect), not localRect.
+    /// PR#30: Added mask application after nodeLocal transform.
+    ///
+    /// Transform order (PR#30 spec):
+    /// 1. ctx.concatenate(containerWorld)
+    /// 2. ctx.clip(to: slotPath) (+ cornerRadius)
+    /// 3. ctx.concatenate(nodeLocal)
+    /// 4. applyMasks(&ctx, node.masks)
+    /// 5. draw content
     private func drawNodeWithClip(
         context: GraphicsContext,
         node: SceneIRNode,
@@ -197,63 +372,91 @@ struct PreviewCanvas: View {
         // Get node visual info (for color and image size)
         let (size, color) = nodeVisualInfo(node)
 
-        // Create clipped context
-        var ctx = context
+        // PR#30: Use drawLayer to isolate clipping and masks
+        context.drawLayer { layerContext in
+            var ctx = layerContext
 
-        // Step 1: Apply container world transform (enter container space)
-        ctx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+            // Step 1: Apply container world transform (enter container space)
+            ctx.concatenate(clipInfo.containerWorld.cgAffineTransform)
 
-        // Step 2: Create clip rect centered at container origin
-        // mb_* position is at slot center, so clip is centered at (0, 0)
-        let clipRect = CGRect(
-            x: -clipInfo.slotW / 2,
-            y: -clipInfo.slotH / 2,
-            width: clipInfo.slotW,
-            height: clipInfo.slotH
-        )
+            // Step 2: Create clip rect centered at container origin
+            // mb_* position is at slot center, so clip is centered at (0, 0)
+            let clipRect = CGRect(
+                x: -clipInfo.slotW / 2,
+                y: -clipInfo.slotH / 2,
+                width: clipInfo.slotW,
+                height: clipInfo.slotH
+            )
 
-        // Step 3: Build slot path (with cornerRadius if available)
-        // PR#24-fixup MUST-5: cornerRadius best-effort (slotR → cornerRadius → cr)
-        let slotPath: Path
-        if clipInfo.cornerRadius > 0 {
-            slotPath = Path(roundedRect: clipRect, cornerRadius: clipInfo.cornerRadius)
-        } else {
-            slotPath = Path(clipRect)
-        }
+            // Step 3: Build slot path (with cornerRadius if available)
+            // PR#24-fixup MUST-5: cornerRadius best-effort (slotR → cornerRadius → cr)
+            let slotPath: Path
+            if clipInfo.cornerRadius > 0 {
+                slotPath = Path(roundedRect: clipRect, cornerRadius: clipInfo.cornerRadius)
+            } else {
+                slotPath = Path(clipRect)
+            }
 
-        // Step 4: Apply clip — active for both placeholder and image
-        // PR#24-fixup MUST-2: Clip applies to all MediaBlock content
-        ctx.clip(to: slotPath)
+            // Step 4: Apply slot clip
+            // PR#24-fixup MUST-2: Clip applies to all MediaBlock content
+            ctx.clip(to: slotPath)
 
-        // Step 5: Draw content
-        if node.ty == .image,
-           let payload = node.payload,
-           case .image(let img) = payload,
-           let cgImage = resolvedImages[img.res] {
-            // PR#24-fixup MUST-3: Image uses containerWorld + nodeLocal
-            // Apply node's local transform (relative to container)
+            // Step 5: Apply node's local transform (relative to container)
+            // PR#30: This MUST come before mask application
             ctx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
 
-            // Draw actual image in resource pixels
-            guard size.width > 0 && size.height > 0 else { return }
-            let localRect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
-            let image = Image(decorative: cgImage, scale: 1.0)
-            ctx.draw(image, in: localRect)
-        } else {
-            // PR#24-fixup MUST-1: Placeholder draws slotPath, NOT localRect
-            // Placeholder shows the SLOT bounds, not the content
-            // No nodeLocal transform — we're already in container space
-            ctx.fill(slotPath, with: .color(color.opacity(0.25)))
-            ctx.stroke(slotPath, with: .color(color), lineWidth: 1)
+            // Step 6: Apply node masks (PR#30 fix)
+            // Masks are defined in node's local coordinates, so apply after nodeLocal transform
+            if let masks = node.masks, !masks.isEmpty {
+                var debugCtx = layerContext
+                debugCtx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+                debugCtx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+                applyMasks(to: &ctx, masks: masks, debugContext: debugCtx)
+            }
 
-            // Draw node id label at center of slot
-            let text = Text(node.id)
-                .font(.system(size: 8))
-                .foregroundColor(color)
-            ctx.draw(text, at: CGPoint(x: 0, y: 0), anchor: .center)
+            // Step 7: Draw content
+            // PR#30-fixup2: Use anchor-based localRect for correct mask alignment
+            guard size.width > 0 && size.height > 0 else { return }
+            let localRect = localRectForNodeContent(node, size: size)
+
+            if node.ty == .image,
+               let payload = node.payload,
+               case .image(let img) = payload,
+               let cgImage = resolvedImages[img.res] {
+                // Draw actual image in anchor-relative coordinates
+                let image = Image(decorative: cgImage, scale: 1.0)
+                ctx.draw(image, in: localRect)
+            } else {
+                // Placeholder: show content bounds in anchor-relative local coords
+                let rect = Path(localRect)
+                ctx.fill(rect, with: .color(color.opacity(0.25)))
+                ctx.stroke(rect, with: .color(color), lineWidth: 1)
+
+                // Draw node id label at rect center
+                let centerX = localRect.midX
+                let centerY = localRect.midY
+                let text = Text(node.id)
+                    .font(.system(size: 8))
+                    .foregroundColor(color)
+                ctx.draw(text, at: CGPoint(x: centerX, y: centerY), anchor: .center)
+            }
         }
 
-        // Note: SwiftUI Canvas automatically restores state after closure
+        // PR#30: Debug - draw mask outlines on top (outside clip)
+        if debugMasks, let masks = node.masks {
+            for mask in masks where mask.op == .add {
+                guard let pathValue = mask.path.v else { continue }
+                let cgPath = buildCGPath(from: pathValue)
+                var ctx = context
+                ctx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+                ctx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+                ctx.stroke(
+                    Path(cgPath),
+                    with: .color(.cyan.opacity(0.8)),
+                    lineWidth: 1
+                )
+            }
+        }
     }
 
     // MARK: - Drawing
@@ -344,14 +547,9 @@ struct PreviewCanvas: View {
 
         guard size.width > 0 && size.height > 0 else { return }
 
-        // PR#23: Local rect in resource pixels (no canvasScale here).
-        // The transform matrix already includes canvasScale in S component.
-        let localRect = CGRect(
-            x: 0,
-            y: 0,
-            width: size.width,
-            height: size.height
-        )
+        // PR#30-fixup2: Use anchor-based localRect for correct mask alignment
+        // Local rect in resource pixels, offset by anchor point.
+        let localRect = localRectForNodeContent(node, size: size)
 
         // Transform the rectangle corners (for placeholder and label positioning)
         let corners = transform.transform(rect: localRect)
@@ -412,6 +610,273 @@ struct PreviewCanvas: View {
 
         // Stroke
         context.stroke(path, with: .color(color), lineWidth: 1)
+    }
+
+    // MARK: - PR#29/PR#30: Masks
+
+    /// Draw node with masks applied (sequential clip for add operation).
+    /// Non-add masks are skipped but shown in debug mode.
+    ///
+    /// PR#30: Refactored to use applyMasks() helper.
+    private func drawNodeWithMasks(context: GraphicsContext, node: SceneIRNode, transform: Mat3) {
+        // If no masks, draw normally
+        guard let masks = node.masks, !masks.isEmpty else {
+            drawNode(context: context, node: node, transform: transform)
+            return
+        }
+
+        // Use drawLayer to isolate mask clipping
+        context.drawLayer { layerContext in
+            var ctx = layerContext
+
+            // Apply world transform for mask paths
+            ctx.concatenate(transform.cgAffineTransform)
+
+            // PR#30: Use helper to apply masks
+            var debugCtx = layerContext
+            debugCtx.concatenate(transform.cgAffineTransform)
+            applyMasks(to: &ctx, masks: masks, debugContext: debugCtx)
+
+            // Draw node content (already in transformed space)
+            drawNodeContent(context: &ctx, node: node)
+        }
+
+        // Debug: draw all mask outlines on top (outside clip)
+        if debugMasks {
+            for mask in masks where mask.op == .add {
+                guard let pathValue = mask.path.v else { continue }
+                let cgPath = buildCGPath(from: pathValue)
+                var ctx = context
+                ctx.concatenate(transform.cgAffineTransform)
+                ctx.stroke(
+                    Path(cgPath),
+                    with: .color(.cyan.opacity(0.8)),
+                    lineWidth: 1
+                )
+            }
+        }
+    }
+
+    /// PR#30: Draw node content in already-transformed context (local coordinates).
+    /// Used by drawNodeWithMasks() and drawNodeWithClip() to avoid code duplication.
+    private func drawNodeContent(context ctx: inout GraphicsContext, node: SceneIRNode) {
+        if node.ty == .shape {
+            // Draw shape directly (already in transformed space)
+            if let payload = node.payload,
+               case .shape(let shapePayload) = payload,
+               let trackPath = shapePayload.path,
+               let pathValue = trackPath.v {
+                let cgPath = buildCGPath(from: pathValue)
+                let swiftUIPath = Path(cgPath)
+
+                let fillColor: Color
+                let fillOpacity: CGFloat
+                if let fill = shapePayload.fill {
+                    let colorValues = fill.color.v ?? [1, 1, 1, 1]
+                    let r = CGFloat(colorValues.count > 0 ? colorValues[0] : 1)
+                    let g = CGFloat(colorValues.count > 1 ? colorValues[1] : 1)
+                    let b = CGFloat(colorValues.count > 2 ? colorValues[2] : 1)
+                    let a = CGFloat(colorValues.count > 3 ? colorValues[3] : 1)
+                    fillColor = Color(red: r, green: g, blue: b).opacity(Double(a))
+                    fillOpacity = CGFloat(fill.opacity?.v ?? 1.0)
+                } else {
+                    fillColor = .orange
+                    fillOpacity = 1.0
+                }
+                ctx.fill(swiftUIPath, with: .color(fillColor.opacity(Double(fillOpacity))))
+            }
+        } else {
+            // For non-shape nodes (image, precomp, etc.)
+            let (size, color) = nodeVisualInfo(node)
+            guard size.width > 0 && size.height > 0 else { return }
+
+            // PR#30-fixup2: Use anchor-based localRect for correct mask alignment
+            let localRect = localRectForNodeContent(node, size: size)
+
+            if node.ty == .image,
+               let payload = node.payload,
+               case .image(let img) = payload,
+               let cgImage = resolvedImages[img.res] {
+                let image = Image(decorative: cgImage, scale: 1.0)
+                ctx.draw(image, in: localRect)
+            } else {
+                // Draw placeholder in anchor-relative local coords
+                let rect = Path(localRect)
+                ctx.fill(rect, with: .color(color.opacity(0.3)))
+                ctx.stroke(rect, with: .color(color), lineWidth: 1)
+            }
+        }
+    }
+
+    // MARK: - PR#29: Track Matte
+
+    /// Draw node with track matte compositing.
+    /// Uses drawLayer with destinationIn/destinationOut blend mode.
+    private func drawNodeWithMatte(
+        context: GraphicsContext,
+        contentNode: SceneIRNode,
+        contentTransform: Mat3,
+        matteNode: SceneIRNode,
+        matteTransform: Mat3,
+        matteMode: MatteMode
+    ) {
+        context.drawLayer { layerContext in
+            // Step 1: Draw content first (will be masked by matte)
+            drawNodeWithMasks(context: layerContext, node: contentNode, transform: contentTransform)
+
+            // Step 2: Draw matte with appropriate blend mode
+            var matteCtx = layerContext
+            switch matteMode {
+            case .alpha:
+                matteCtx.blendMode = .destinationIn
+            case .inverted:
+                matteCtx.blendMode = .destinationOut
+            }
+
+            // Draw matte node (its alpha will mask the content)
+            drawNode(context: matteCtx, node: matteNode, transform: matteTransform)
+        }
+
+        // Debug: show matte outline
+        if debugMattes {
+            drawMatteDebugOverlay(context: context, node: matteNode, transform: matteTransform)
+        }
+    }
+
+    /// PR#30-fixup: Draw node with both slot clipping AND track matte compositing.
+    /// This handles MediaBlock content that also has a matte.
+    ///
+    /// Invariant: matte and content must have the same parent (sibling rule).
+    /// If not, matte is skipped and content is drawn without it.
+    ///
+    /// Order (all transforms relative to container, NO world transforms inside):
+    /// 1. containerWorld → slot clip
+    /// 2. content: contentLocalToContainer → masks → draw
+    /// 3. matte: matteLocalToContainer → draw (with destinationIn/out)
+    private func drawNodeWithClipAndMatte(
+        context: GraphicsContext,
+        contentNode: SceneIRNode,
+        clipInfo: MediaBlockClipInfo,
+        matteNode: SceneIRNode,
+        matteMode: MatteMode,
+        cache: inout [String: Mat3]
+    ) {
+        // PR#30-fixup: Runtime guard - matte and content must be siblings (same parent)
+        // This is the track matte adjacency invariant from Lottie/SceneIR spec
+        if contentNode.parent != matteNode.parent {
+            // Invalid hierarchy - skip matte, draw content with clip only
+            if debugMattes {
+                print("[PR#30] Warning: matte hierarchy invalid - content.parent=\(contentNode.parent ?? "nil") != matte.parent=\(matteNode.parent ?? "nil")")
+            }
+            drawNodeWithClip(context: context, node: contentNode, clipInfo: clipInfo, cache: &cache)
+            return
+        }
+
+        // Compute matteLocalToContainer (same way as nodeLocal for content)
+        // Both content and matte are relative to the same container (mb_*)
+        let matteLocalToContainer = computeLocalTransform(matteNode, parentTransform: .identity)
+
+        // Outer layer: apply slot clip
+        context.drawLayer { outerLayer in
+            var clippedCtx = outerLayer
+
+            // Step 1: Apply container world transform
+            clippedCtx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+
+            // Step 2: Build and apply slot clip
+            let clipRect = CGRect(
+                x: -clipInfo.slotW / 2,
+                y: -clipInfo.slotH / 2,
+                width: clipInfo.slotW,
+                height: clipInfo.slotH
+            )
+            let slotPath: Path
+            if clipInfo.cornerRadius > 0 {
+                slotPath = Path(roundedRect: clipRect, cornerRadius: clipInfo.cornerRadius)
+            } else {
+                slotPath = Path(clipRect)
+            }
+            clippedCtx.clip(to: slotPath)
+
+            // Inner layer: matte compositing (inside the slot clip)
+            clippedCtx.drawLayer { matteLayer in
+                // Step 3: Draw content with contentLocalToContainer transform and masks
+                var contentCtx = matteLayer
+                contentCtx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+
+                // Apply masks if present
+                if let masks = contentNode.masks, !masks.isEmpty {
+                    var debugCtx = matteLayer
+                    debugCtx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+                    applyMasks(to: &contentCtx, masks: masks, debugContext: debugCtx)
+                }
+
+                // Draw content
+                drawNodeContent(context: &contentCtx, node: contentNode)
+
+                // Step 4: Draw matte with matteLocalToContainer transform and blend mode
+                var matteCtx = matteLayer
+                switch matteMode {
+                case .alpha:
+                    matteCtx.blendMode = .destinationIn
+                case .inverted:
+                    matteCtx.blendMode = .destinationOut
+                }
+
+                // Apply matte's local transform (relative to container, NOT world)
+                matteCtx.concatenate(matteLocalToContainer.cgAffineTransform)
+
+                // Draw matte node content
+                drawNodeContent(context: &matteCtx, node: matteNode)
+            }
+        }
+
+        // Debug: show matte outline (using world transform for debug overlay)
+        if debugMattes {
+            let matteWorldTransform = computeWorldTransform(for: matteNode, cache: &cache)
+            drawMatteDebugOverlay(context: context, node: matteNode, transform: matteWorldTransform)
+        }
+
+        // Debug: show mask outlines
+        if debugMasks, let masks = contentNode.masks {
+            for mask in masks where mask.op == .add {
+                guard let pathValue = mask.path.v else { continue }
+                let cgPath = buildCGPath(from: pathValue)
+                var ctx = context
+                ctx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+                ctx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+                ctx.stroke(
+                    Path(cgPath),
+                    with: .color(.cyan.opacity(0.8)),
+                    lineWidth: 1
+                )
+            }
+        }
+    }
+
+    /// Draw debug overlay for matte node (semi-transparent fill + outline).
+    private func drawMatteDebugOverlay(context: GraphicsContext, node: SceneIRNode, transform: Mat3) {
+        var ctx = context
+        ctx.concatenate(transform.cgAffineTransform)
+
+        if node.ty == .shape,
+           let payload = node.payload,
+           case .shape(let shapePayload) = payload,
+           let trackPath = shapePayload.path,
+           let pathValue = trackPath.v {
+            let cgPath = buildCGPath(from: pathValue)
+            let swiftUIPath = Path(cgPath)
+            ctx.fill(swiftUIPath, with: .color(.pink.opacity(0.2)))
+            ctx.stroke(swiftUIPath, with: .color(.pink), style: StrokeStyle(lineWidth: 2, dash: [6, 3]))
+        } else {
+            // Non-shape matte: draw bounding box
+            let (size, _) = nodeVisualInfo(node)
+            guard size.width > 0 && size.height > 0 else { return }
+            let rect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+            let path = Path(rect)
+            ctx.fill(path, with: .color(.pink.opacity(0.2)))
+            ctx.stroke(path, with: .color(.pink), style: StrokeStyle(lineWidth: 2, dash: [6, 3]))
+        }
     }
 
     // MARK: - PR#28: Shape Path Rendering
@@ -514,11 +979,15 @@ struct PreviewCanvas: View {
                 y: currPoint.y + CGFloat(inTangent.count > 1 ? inTangent[1] : 0)
             )
 
-            // Check if tangents are zero (straight line)
-            let isStraight = (outTangent[safe: 0] ?? 0) == 0 &&
-                             (outTangent[safe: 1] ?? 0) == 0 &&
-                             (inTangent[safe: 0] ?? 0) == 0 &&
-                             (inTangent[safe: 1] ?? 0) == 0
+            // PR#29: Check if tangents are near-zero (straight line) using epsilon
+            let outX = CGFloat(outTangent[safe: 0] ?? 0)
+            let outY = CGFloat(outTangent[safe: 1] ?? 0)
+            let inX = CGFloat(inTangent[safe: 0] ?? 0)
+            let inY = CGFloat(inTangent[safe: 1] ?? 0)
+            let isStraight = abs(outX) < tangentEpsilon &&
+                             abs(outY) < tangentEpsilon &&
+                             abs(inX) < tangentEpsilon &&
+                             abs(inY) < tangentEpsilon
 
             if isStraight {
                 path.addLine(to: currPoint)
@@ -554,10 +1023,15 @@ struct PreviewCanvas: View {
                 y: firstPoint.y + CGFloat(inTangent.count > 1 ? inTangent[1] : 0)
             )
 
-            let isStraight = (outTangent[safe: 0] ?? 0) == 0 &&
-                             (outTangent[safe: 1] ?? 0) == 0 &&
-                             (inTangent[safe: 0] ?? 0) == 0 &&
-                             (inTangent[safe: 1] ?? 0) == 0
+            // PR#29: Check if tangents are near-zero (straight line) using epsilon
+            let outX = CGFloat(outTangent[safe: 0] ?? 0)
+            let outY = CGFloat(outTangent[safe: 1] ?? 0)
+            let inX = CGFloat(inTangent[safe: 0] ?? 0)
+            let inY = CGFloat(inTangent[safe: 1] ?? 0)
+            let isStraight = abs(outX) < tangentEpsilon &&
+                             abs(outY) < tangentEpsilon &&
+                             abs(inX) < tangentEpsilon &&
+                             abs(inY) < tangentEpsilon
 
             if isStraight {
                 path.closeSubpath()
@@ -568,6 +1042,15 @@ struct PreviewCanvas: View {
         }
 
         return path
+    }
+
+    // MARK: - PR#29: Build CGPath from Mask
+
+    /// Build CGPath from a Mask's TrackPath.
+    /// Uses the same logic as shape path rendering.
+    private func buildMaskPath(from mask: Mask, transform: Mat3) -> CGPath? {
+        guard let pathValue = mask.path.v else { return nil }
+        return buildCGPath(from: pathValue)
     }
 
     /// Get image resource ID from node
@@ -611,5 +1094,24 @@ struct PreviewCanvas: View {
             // Don't draw groups/nulls
             return (.zero, .clear)
         }
+    }
+
+    // MARK: - PR#30-fixup2: Anchor-based Local Rect
+
+    /// Returns the local rect for node content, offset by anchor point.
+    /// In Lottie/AE, local coordinate (0,0) = anchor point.
+    /// So content rect is CGRect(x: -ax, y: -ay, width: w, height: h).
+    ///
+    /// - Parameters:
+    ///   - node: The node to get anchor from
+    ///   - size: The content size (from nodeVisualInfo or resource)
+    /// - Returns: CGRect offset by anchor, or centered if no anchor specified
+    private func localRectForNodeContent(_ node: SceneIRNode, size: CGSize) -> CGRect {
+        let w = size.width
+        let h = size.height
+        // Get anchor from node transform, fallback to center
+        let ax = CGFloat(node.tr?.a?.v?[safe: 0] ?? Float(w / 2))
+        let ay = CGFloat(node.tr?.a?.v?[safe: 1] ?? Float(h / 2))
+        return CGRect(x: -ax, y: -ay, width: w, height: h)
     }
 }

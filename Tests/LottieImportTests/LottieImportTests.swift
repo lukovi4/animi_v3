@@ -861,4 +861,132 @@ final class LottieImportTests: XCTestCase {
 
         XCTAssertEqual(json1, json2, "Two compilations of the same input should produce identical JSON")
     }
+
+    // MARK: - PR#29: Mask Structure Tests
+
+    /// PR#29: Mask clip fixture should compile with mask in node.masks
+    func testCompileLottie_MaskClip_HasMaskStructure() throws {
+        let animation = try loadLottie("anim-mask-clip")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find the masked shape node
+        let maskedNode = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(maskedNode, "Should find masked node l_1")
+
+        // Verify masks array exists and has one mask
+        guard let masks = maskedNode?.masks else {
+            XCTFail("Node should have masks array")
+            return
+        }
+
+        XCTAssertEqual(masks.count, 1, "Should have exactly 1 mask")
+
+        // Verify mask properties
+        let mask = masks[0]
+        XCTAssertEqual(mask.op, .add, "Mask operation should be 'add'")
+        XCTAssertEqual(mask.isInverted, false, "Mask should not be inverted")
+
+        // Verify mask path has vertices
+        guard let pathValue = mask.path.v else {
+            XCTFail("Mask should have path value")
+            return
+        }
+
+        XCTAssertEqual(pathValue.p.count, 4, "Mask path should have 4 vertices (rectangle)")
+        XCTAssertEqual(pathValue.c, true, "Mask path should be closed")
+    }
+
+    /// PR#29: Track matte alpha fixture should compile with matte reference
+    func testCompileLottie_TrackMatteAlpha_HasMatteStructure() throws {
+        let animation = try loadLottie("anim-trackmatte-alpha")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find content node (has tt=1)
+        let contentNode = sceneIR.nodes.first { $0.id == "l_2" }
+        XCTAssertNotNil(contentNode, "Should find content node l_2")
+
+        // Verify matte reference
+        guard let matte = contentNode?.matte else {
+            XCTFail("Content node should have matte reference")
+            return
+        }
+
+        XCTAssertEqual(matte.mode, .alpha, "Matte mode should be 'alpha' (tt=1)")
+        XCTAssertEqual(matte.ref, "l_1", "Matte should reference matte layer l_1")
+
+        // Verify matte adjacency in renderOrder
+        XCTAssertTrue(sceneIR.renderOrder.contains("l_1"), "Matte layer should be in renderOrder")
+        XCTAssertTrue(sceneIR.renderOrder.contains("l_2"), "Content layer should be in renderOrder")
+
+        if let matteIndex = sceneIR.renderOrder.firstIndex(of: "l_1"),
+           let contentIndex = sceneIR.renderOrder.firstIndex(of: "l_2") {
+            XCTAssertEqual(matteIndex + 1, contentIndex, "Matte must immediately precede content in renderOrder")
+        } else {
+            XCTFail("Both matte and content should be in renderOrder")
+        }
+    }
+
+    /// PR#29: Matte layer (shape) should have path in payload
+    func testCompileLottie_TrackMatteAlpha_MatteLayerHasShapePath() throws {
+        let animation = try loadLottie("anim-trackmatte-alpha")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find matte layer node (l_1 is the shape layer)
+        let matteNode = sceneIR.nodes.first { $0.id == "l_1" }
+        XCTAssertNotNil(matteNode, "Should find matte node l_1")
+
+        // Matte node should be shape type with path directly in payload
+        guard let matteNode = matteNode,
+              case .shape(let payload) = matteNode.payload else {
+            XCTFail("Matte node should have shape payload")
+            return
+        }
+
+        // Verify path exists (ellipse converted to bezier)
+        XCTAssertNotNil(payload.path, "Shape should have path (ellipse converted to bezier)")
+
+        if let pathValue = payload.path?.v {
+            XCTAssertEqual(pathValue.p.count, 4, "Ellipse should have 4 vertices")
+            XCTAssertEqual(pathValue.c, true, "Ellipse path should be closed")
+        }
+
+        // Verify fill exists
+        XCTAssertNotNil(payload.fill, "Shape should have fill")
+    }
+
+    /// PR#29: Determinism test for mask fixture
+    func testCompileLottie_MaskClip_Determinism() throws {
+        let animation = try loadLottie("anim-mask-clip")
+
+        let result1 = LottieToSceneIRCompiler.compile(animation)
+        let result2 = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR1) = result1,
+              case .success(let sceneIR2) = result2 else {
+            XCTFail("Both compilations should succeed")
+            return
+        }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let json1 = try encoder.encode(sceneIR1)
+        let json2 = try encoder.encode(sceneIR2)
+
+        XCTAssertEqual(json1, json2, "Mask fixture: same input should produce identical JSON")
+    }
 }
