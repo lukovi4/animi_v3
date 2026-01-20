@@ -2,8 +2,8 @@
 
 **Project:** TVEEngine (Swift Package)
 **Purpose:** Animation compilation pipeline — converts animation formats to SceneIR (Scene Intermediate Representation)
-**Last Updated:** 2026-01-18
-**PRs Covered:** PR#1 — PR#17 (16 PRs total, PR#14 skipped)
+**Last Updated:** 2026-01-20
+**PRs Covered:** PR#1 — PR#24 (23 PRs total, PR#14 skipped)
 
 ---
 
@@ -11,15 +11,15 @@
 
 | Metric | Value |
 |--------|-------|
-| **Source Code** | ~5,275 lines (TVEEngine) |
-| **Test Code** | ~2,357 lines |
-| **DeviceSmokeApp** | ~1,061 lines |
-| **Total** | **~8,693 lines** |
-| **Unit Tests** | 114 |
-| **Test Fixtures** | 58 JSON files |
+| **Source Code** | ~6,597 lines (TVEEngine) |
+| **Test Code** | ~3,534 lines |
+| **DeviceSmokeApp** | ~2,265 lines |
+| **Total** | **~12,396 lines** |
+| **Unit Tests** | 150 |
+| **Test Fixtures** | 83 JSON files |
 | **Swift Modules** | 7 |
-| **PRs Completed** | 16 |
-| **Development Period** | 2026-01-14 — 2026-01-18 |
+| **PRs Completed** | 23 |
+| **Development Period** | 2026-01-14 — 2026-01-20 |
 
 ---
 
@@ -49,37 +49,53 @@
 TVEEngine implements two animation import pipelines that converge on a unified output format:
 
 ```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│  Template JSON  │    │   Lottie JSON   │    │   (Future...)   │
-└────────┬────────┘    └────────┬────────┘    └────────┬────────┘
-         │                      │                      │
-    ┌────▼────┐           ┌─────▼─────┐               │
-    │Validator│           │ Validator │               │
-    └────┬────┘           └─────┬─────┘               │
-         │                      │                      │
-    ┌────▼────┐           ┌─────▼─────┐               │
-    │Compiler │           │ Compiler  │               │
-    └────┬────┘           └─────┬─────┘               │
-         │                      │                      │
-         └──────────┬──────────┘──────────────────────┘
-                    │
-           ┌────────▼────────┐
-           │     SceneIR     │
-           │ (Unified Model) │
-           └────────┬────────┘
-                    │
-           ┌────────▼────────┐
-           │ SceneIRValidator│
-           └────────┬────────┘
-                    │
-           ┌────────▼────────┐
-           │  Canonicalizer  │
-           └────────┬────────┘
-                    │
-              ┌─────▼─────┐
-              │   JSON    │
-              │  Output   │
-              └───────────┘
+┌─────────────────┐    ┌─────────────────────────────────────┐
+│   Lottie JSON   │    │         Template Bundle              │
+└────────┬────────┘    │  ┌───────────┐ ┌───────────────────┐│
+         │             │  │ template  │ │ animations/*.json ││
+    ┌────▼────┐        │  │   .json   │ │  images/*.png     ││
+    │Validator│        │  └─────┬─────┘ └─────────┬─────────┘│
+    └────┬────┘        └────────┼─────────────────┼──────────┘
+         │                      │                 │
+    ┌────▼────┐           ┌─────▼─────────────────▼─────┐
+    │Compiler │           │   TemplateSmokeRunner       │
+    └────┬────┘           │   ├─ decode                 │
+         │                │   ├─ template_validate      │
+         │                │   ├─ load_image (ImageIO)   │
+         │                │   ├─ load_animation         │
+         │                │   ├─ lottie_validate        │
+         │                │   ├─ lottie_compile         │
+         │                │   └─ compile (precomp embed)│
+         │                └─────────────┬───────────────┘
+         │                              │
+         └──────────────┬───────────────┘
+                        │
+               ┌────────▼────────┐
+               │     SceneIR     │
+               │ (Unified Model) │
+               └────────┬────────┘
+                        │
+               ┌────────▼────────┐
+               │ SceneIRValidator│
+               └────────┬────────┘
+                        │
+               ┌────────▼────────┐
+               │  Canonicalizer  │
+               └────────┬────────┘
+                        │
+              ┌─────────▼─────────────┐
+              │ SceneIRUserContent    │
+              │ Binder (runtime)      │
+              │ ├─ applyImage()       │
+              │ └─ sandbox://user/    │
+              └─────────┬─────────────┘
+                        │
+              ┌─────────▼─────────────┐
+              │    PreviewCanvas      │
+              │ ├─ clipping           │
+              │ ├─ transforms (Mat3)  │
+              │ └─ ImageResolver      │
+              └───────────────────────┘
 ```
 
 ### Design Principles
@@ -99,46 +115,53 @@ TVEEngine implements two animation import pipelines that converge on a unified o
 
 | Module | File | LOC | Purpose |
 |--------|------|-----|---------|
-| **CoreTypes** | ImportError.swift | ~60 | Error taxonomy |
-| **TemplateSpec** | Template.swift | ~300 | Template model |
-| | TemplateValidator.swift | ~150 | Template validation |
-| **SceneIR** | SceneIR.swift | ~800 | IR model (652 lines) |
-| | SceneIRValidator.swift | ~250 | IR validation |
+| **CoreTypes** | ImportError.swift | ~80 | Error taxonomy (incl. RESOURCE_MISSING) |
+| **TemplateSpec** | Template.swift | ~350 | Template model (incl. SceneResources.images) |
+| | TemplateValidator.swift | ~180 | Template validation (durationFrames) |
+| **SceneIR** | SceneIR.swift | ~900 | IR model (time field, NodeType.isRenderable) |
+| | SceneIRValidator.swift | ~320 | IR validation (renderOrder checks) |
 | | SceneIRCanonicalizer.swift | ~130 | Normalization |
-| **LottieImport** | Lottie.swift | ~700 | Lottie model |
-| | LottieValidator.swift | ~300 | Lottie validation |
-| | LottieToSceneIRCompiler.swift | ~920 | Compilation |
-| | SmokeRunner.swift | ~200 | Test harness |
-| **Importer** | TemplateToSceneIRCompiler.swift | ~400 | Template compilation |
+| **LottieImport** | Lottie.swift | ~750 | Lottie model |
+| | LottieValidator.swift | ~320 | Lottie validation |
+| | LottieToSceneIRCompiler.swift | ~1050 | Compilation (animated mask, time) |
+| | SmokeRunner.swift | ~250 | Test harness |
+| **Importer** | TemplateToSceneIRCompiler.swift | ~550 | Template compilation (precomp embedding) |
+| | SceneIRUserContentBinder.swift | ~180 | PR#22: User photo binding |
+| | ImageInfo.swift | ~30 | PR#21: Image metadata |
+| | TemplateSmokeRunner.swift | ~350 | PR#20: Template pipeline |
 | **TVEToolCore** | CLIParser.swift | ~150 | Argument parsing |
 | **tve-tool** | main.swift | ~100 | CLI entry point |
-| **Total Sources** | | **~5,275** | |
+| **Total Sources** | | **~6,597** | |
 
 ### Test Code
 
 | Test Target | Tests | LOC |
 |-------------|-------|-----|
 | TemplateValidatorTests | 16 | ~400 |
-| TemplateToSceneIRCompilerTests | 20 | ~500 |
-| SceneIRValidatorTests | 17 | ~350 |
+| TemplateToSceneIRCompilerTests | 23 | ~600 |
+| SceneIRValidatorTests | 23 | ~500 |
 | SceneIRCanonicalizerTests | 9 | ~200 |
 | SceneIRDecodingTests | 4 | ~100 |
-| LottieImportTests | 31 | ~600 |
-| RealInputsSmokeTests | 1 | ~50 |
+| LottieImportTests | 37 | ~800 |
+| RealInputsSmokeTests | 4 | ~100 |
+| TemplateRealInputsSmokeTests | 8 | ~200 |
+| SceneIRUserContentBinderTests | 9 | ~300 |
 | CLIParserTests | 11 | ~150 |
-| **Total Tests** | **114** | **~2,357** |
+| **Total Tests** | **150** | **~3,534** |
 
 ### DeviceSmokeApp
 
 | File | LOC | Purpose |
 |------|-----|---------|
-| ContentView.swift | ~200 | Test list UI |
-| DetailView.swift | ~350 | Inspector/Preview/JSON tabs |
-| PreviewCanvas.swift | ~250 | Canvas rendering |
-| Mat3.swift | ~105 | 2D affine transforms |
-| ImageResolver.swift | ~100 | bundle:// URI resolution |
+| ContentView.swift | ~300 | Test list UI (Lottie + Templates sections) |
+| DetailView.swift | ~400 | Inspector/Preview/JSON tabs |
+| TemplateDetailView.swift | ~350 | PR#21: Template inspection + PhotosPicker |
+| PreviewCanvas.swift | ~450 | Canvas rendering (clipping, transforms) |
+| Mat3.swift | ~120 | 2D affine transforms |
+| ImageResolver.swift | ~150 | bundle:// + sandbox:// URI resolution |
+| UserContentStorage.swift | ~200 | PR#22: Sandbox storage, orientation fix |
 | DeviceSmokeAppApp.swift | ~20 | App entry |
-| **Total** | **~1,061** | |
+| **Total** | **~2,265** | |
 
 ---
 
@@ -448,12 +471,14 @@ public enum LottieLayerType: Int, Codable {
 
 | Category | Stage | Examples |
 |----------|-------|----------|
-| `ANIMATION_INVALID` | Lottie decode/validate | Non-integer fps, missing `layer.ind`, duplicate indices, empty vec2 |
-| `LOTTIE_UNSUPPORTED` | Lottie validate/compile | Markers, blend modes, skew, expressions, stroke/gradient, animated shape paths |
-| `RESOURCE_INVALID` | Asset validation | Image missing dimensions, unsupported format |
-| `TEMPLATE_INVALID` | SceneIR validation | Node out of range, missing node in renderOrder, missing res/ref |
+| `ANIMATION_INVALID` | Lottie decode/validate | Non-integer fps, missing `layer.ind`, duplicate indices, empty vec2, missing mask shape data |
+| `ANIMATION_MISSING` | Template load_animation | Lottie file not found in animations/ folder |
+| `LOTTIE_UNSUPPORTED` | Lottie validate/compile | Markers, blend modes, skew, expressions, stroke/gradient, morph topology mismatch |
+| `RESOURCE_MISSING` | Template load_image | Image file not found in images/ folder |
+| `RESOURCE_INVALID` | Asset validation | Image missing dimensions, unsupported format, ImageIO decode failure |
+| `TEMPLATE_INVALID` | SceneIR validation | Node out of range, missing node in renderOrder, missing res/ref, in >= out, precomp missing time |
 | `TEMPLATE_PROFILE_UNSUPPORTED` | Canvas validation | Wrong dimensions/fps |
-| `BINDING_INVALID` | Template compile | Invalid binding reference, missing config |
+| `BINDING_INVALID` | Template compile / User binding | Invalid binding reference, missing config, missing slotW/slotH |
 | `COMPILE_FAILED` | Any compiler | General compilation errors |
 
 ### Validation Rules by Category
@@ -1105,6 +1130,28 @@ animi/
 | PR#16 | 01-17 | Inspector + Preview | ~600 | 114 (+3) | DetailedResult, Mat3, PreviewCanvas |
 | PR#17 | 01-18 | Real Images | ~200 | 114 | ImageResolver, transform rendering |
 
+### Phase 5: SceneIR Spec v1 Compliance (PR#18-19)
+
+| PR | Date | Task | LOC Added | Tests | Key Deliverables |
+|----|------|------|-----------|-------|------------------|
+| PR#18 | 01-19 | SceneIR Spec v1 Fixes | ~300 | 120 (+6) | time field for precomp, animated mask path, in>=out forbidden |
+| PR#19 | 01-19 | Mask Path Frame Clamp | ~150 | 124 (+4) | Frame clamp [0, frameCount], dedup "last wins" |
+
+### Phase 6: Template Bundle Pipeline (PR#20-21)
+
+| PR | Date | Task | LOC Added | Tests | Key Deliverables |
+|----|------|------|-----------|-------|------------------|
+| PR#20 | 01-19 | Template SmokeRunner | ~500 | 131 (+7) | TemplateSmokeRunner, precomp embedding, durationFrames contract |
+| PR#21 | 01-19 | Template Bundles + Images | ~400 | 138 (+7) | images/ resolver, ImageIO validation, RealTemplates/ |
+
+### Phase 7: Runtime User Content (PR#22-24)
+
+| PR | Date | Task | LOC Added | Tests | Key Deliverables |
+|----|------|------|-----------|-------|------------------|
+| PR#22 | 01-19 | User Photo Binding | ~700 | 150 (+12) | SceneIRUserContentBinder, UserContentStorage, PhotosPicker |
+| PR#23 | 01-19 | Transform Unit Fix | ~100 | 150 | Global canvasScale at root, Swift Testing |
+| PR#24 | 01-19 | MediaBlock Clipping | ~200 | 150 | Slot clipping, cornerRadius best-effort |
+
 ### Test Count Progression
 
 ```
@@ -1122,6 +1169,11 @@ PR#11: 106 ███████████████████████
 PR#12: 109 ████████████████████████████
 PR#15: 111 █████████████████████████████
 PR#16: 114 █████████████████████████████
+PR#18: 120 ██████████████████████████████
+PR#19: 124 ███████████████████████████████
+PR#20: 131 █████████████████████████████████
+PR#21: 138 ███████████████████████████████████
+PR#22: 150 ██████████████████████████████████████
 ```
 
 ---
@@ -1925,15 +1977,258 @@ cd TVEEngine && swift test
 
 Based on PR documentation:
 
-- **PR#18**: Frame scrubber + keyframe interpolation
-- **PR#19**: Precomp rendering (nested SceneIR playback)
+- **PR#25**: Pass MediaBlock.cornerRadius to ext for clipping
 - Shape path rendering (currently placeholder rectangle)
 - Masks/matte visualization in Preview
 - Stroke support for shapes
 - Gradient support
+- Precomp playback (animation inside slots)
 
 ---
 
-*Document generated from PR#1-17 review documents*
-*Total: ~8,693 lines of code, 114 tests, 58 fixtures*
-*Development: 2026-01-14 — 2026-01-18 (5 days)*
+## PR-by-PR Implementation Details (PR#18-24)
+
+### PR#18: SceneIR Spec v1 Compliance (2026-01-19)
+
+**Task:** 4 specification compliance fixes
+
+**Deliverables:**
+- `time` field for precomp nodes (required root-level field, constant 0.0 in v1)
+- Animated mask path support with morph topology validation
+- Forbid `in >= out` (zero-duration nodes invalid)
+- Canonicalizer preserves empty renderOrder (no auto-generation)
+
+**PR#18-fixup:**
+- Frame offset: `frame = max(0, Int((kf.t ?? 0) - ip))`
+- Silent skip of missing shape → ANIMATION_INVALID error
+- Added i/o tangent topology validation
+
+**Key Code — Precomp time validation:**
+```swift
+// PR#18: Precomp node MUST have time field, and it must be constant 0.0
+guard let time = node.time else {
+    return .templateInvalid(
+        message: "sceneir: precomp node '\(node.id)' missing required 'time' field"
+    )
+}
+guard time.t == "float", time.v == 0.0, time.k == nil || time.k!.isEmpty else {
+    return .templateInvalid(
+        message: "sceneir: precomp node '\(node.id)' time must be constant 0.0"
+    )
+}
+```
+
+---
+
+### PR#19: Animated Mask Path Frame Clamp + Dedup (2026-01-19)
+
+**Task:** Strengthen animated mask path support with edge-case handling
+
+**Deliverables:**
+- Upper frame clamp: `frame = min(max(raw, 0), frameCount)`
+- Dedup policy: when multiple keyframes map to same frame after clamp, last wins
+- 4 new fixtures for clamp/dedup scenarios
+- 4 new tests
+
+**Key Code — Frame clamp and dedup:**
+```swift
+// PR#19: Convert frame with clamp to [0, frameCount]
+let raw = Int((kf.t ?? 0) - ip)
+let frame = min(max(raw, 0), frameCount)
+
+// PR#19: Dedup - if multiple keyframes map to same frame, last wins
+var dedupDict: [Int: KeyframePath] = [:]
+for kf in sceneKeyframes {
+    dedupDict[kf.f] = kf  // overwrite = last wins
+}
+let sortedUnique = dedupDict.values.sorted { $0.f < $1.f }
+```
+
+---
+
+### PR#20: Template SmokeRunner + Folder-Based Bundle (2026-01-19)
+
+**Task:** Full template bundle pipeline with Lottie animation loading
+
+**Deliverables:**
+- TemplateSmokeRunner: decode → validate → load animations → compile → validate
+- Animation resolver loads Lottie from `animations/` folder
+- Precomp embedding in `resources.precomps`
+- `pc_*` nodes reference embedded precomps via precompKey contract
+- durationFrames contract: `frameCount = durationFrames`, in=0 out=durationFrames
+
+**Pipeline Stages:**
+```
+template.json → decode → template_validate → load_animation → lottie_validate →
+→ lottie_compile → compile → sceneir_validate → success
+```
+
+**Key Code — Precomp key contract:**
+```swift
+/// Contract: precompKey(animationId) = "anim_\(animationId)"
+public static func precompKey(for animationId: String) -> String {
+    return "anim_\(animationId)"
+}
+```
+
+---
+
+### PR#21: Template Bundles + images/ Resolver (2026-01-19)
+
+**Task:** Template bundles in app with image loading and validation
+
+**Deliverables:**
+- `SceneResources.images: [String: String]?` field
+- `load_image` stage in pipeline (before load_animation)
+- RESOURCE_MISSING for missing image file
+- RESOURCE_INVALID for invalid image (ImageIO validation on Apple platforms)
+- DeviceSmokeApp: Templates section + TemplateDetailView
+- RealTemplates/ folder with manifest.json
+
+**Template Bundle Structure:**
+```
+<MyTemplate>/
+  template.json          ← Main template file
+  images/
+    ...                  ← Image assets
+  animations/
+    <animationId>.json   ← Lottie animation files
+```
+
+**Key Code — ImageIO validation:**
+```swift
+#if canImport(ImageIO)
+guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
+    return .failure(.resourceInvalid(message: "Image could not be decoded"))
+}
+guard let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+    return .failure(.resourceInvalid(message: "Image has no pixel dimensions"))
+}
+#endif
+```
+
+---
+
+### PR#22: Runtime User Photo Binding (2026-01-19)
+
+**Task:** Runtime binding of user photos into MediaBlocks
+
+**Deliverables:**
+- `SceneIRUserContentBinder.applyImage()` — modifies only `img_<blockId>`, NOT `mb_<blockId>`
+- `UserContentStorage` — copy + normalize orientation to sandbox
+- `sandbox://user/` URI support in ImageResolver
+- Cover+center transform calculation
+- Error handling (no silent fallback)
+- 9 unit tests + PhotosPicker UI
+
+**PR#22-fixup:** Critical bug fix — renderOrder contained non-renderable nodes:
+- Added `NodeType.isRenderable` (image/shape/precomp = true, group/null = false)
+- `buildRenderOrder()` now emits only renderable nodes
+- Validator checks renderOrder invariants
+
+**Key Code — Cover+center transform:**
+```swift
+// cover: scale to fill slot completely
+let scaleFit = max(slotW / contentW, slotH / contentH)
+
+// anchor at center of user image
+let anchorX = contentW / 2
+let anchorY = contentH / 2
+
+let newTransform = NodeTransform(
+    p: TrackVec2.constant([0, 0]),           // position in parent space
+    r: TrackFloat.constant(0),               // no rotation
+    s: TrackVec2.constant([scaleFit, scaleFit]),  // cover scale
+    a: TrackVec2.constant([anchorX, anchorY])     // center anchor
+)
+```
+
+**Key Code — NodeType.isRenderable:**
+```swift
+public var isRenderable: Bool {
+    switch self {
+    case .image, .shape, .precomp: return true
+    case .group, .null: return false
+    }
+}
+```
+
+---
+
+### PR#23: PreviewCanvas Transform Unit Model Fix (2026-01-19)
+
+**Task:** Fix transform calculation — photo appeared in wrong position
+
+**Root Cause:** canvasScale was applied per-node → `canvasScale^N` accumulation in deep hierarchies
+
+**Solution:** canvasScale applied ONCE at root level as base parentWorld:
+```swift
+} else {
+    // PR#23-fixup: Apply canvasScale once at root level
+    parentWorld = Mat3.scale(x: canvasScale, y: canvasScale)
+}
+```
+
+**Unit Model Contract:**
+| Parameter | Units | canvasScale |
+|-----------|-------|-------------|
+| `p` (position) | canvas coordinates | ❌ NOT multiplied |
+| `s` (scale) | local scale (coverScale) | ❌ NOT multiplied |
+| `a` (anchor) | resource pixels | ❌ NOT multiplied |
+| **root parentWorld** | — | ✅ `scale(canvasScale)` |
+
+**Deliverables:**
+- canvasScale in root parentWorld instead of `.identity`
+- Removed canvasScale from per-node px/sx
+- Swift Testing tests (Mat3TransformTests)
+
+---
+
+### PR#24: MediaBlock Content Clipping (2026-01-19)
+
+**Task:** Clip MediaBlock content (img_*/pc_*) by slotRect
+
+**Approach:**
+- Single pass through renderOrder (z-order preserved)
+- Clip on-the-fly for each node with parent=mb_*
+- Container-local space (avoid double transform)
+
+**Algorithm:**
+```
+for nodeId in renderOrder:
+    if node is img_*/pc_* with parent mb_*:
+        1. Apply container world transform
+        2. Clip by slotRect centered at (0,0)
+        3. Apply node local transform
+        4. Draw content
+    else:
+        Draw normally with world transform
+```
+
+**PR#24-fixup:** Placeholder draws slotPath (clipRect), not localRect:
+```swift
+} else {
+    // PR#24-fixup: Placeholder draws slotPath, NOT localRect
+    ctx.fill(slotPath, with: .color(color.opacity(0.25)))
+    ctx.stroke(slotPath, with: .color(color), lineWidth: 1)
+}
+```
+
+**Key Code — MediaBlockClipInfo:**
+```swift
+private struct MediaBlockClipInfo {
+    let containerWorld: Mat3       // mb_* world transform
+    let nodeLocal: Mat3            // img_*/pc_* local transform (relative to container)
+    let slotW: CGFloat             // slot width in canvas coordinates
+    let slotH: CGFloat             // slot height in canvas coordinates
+    let cornerRadius: CGFloat      // corner radius (0 if not specified)
+}
+```
+
+---
+
+*Document generated from PR#1-24 review documents*
+*Total: ~12,396 lines of code, 150 tests, 83 fixtures*
+*Development: 2026-01-14 — 2026-01-20 (7 days)*

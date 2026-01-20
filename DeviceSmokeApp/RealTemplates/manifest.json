@@ -9,6 +9,11 @@
             "folder": "template_missing_image",
             "expect": "FAIL",
             "note": "PR#21: Template with missing image -> RESOURCE_MISSING at load_image"
+        },
+        {
+            "folder": "template_real_1",
+            "expect": "PASS",
+            "note": "PR#24: Real Lottie template (4.1) for MediaBlock clipping test"
         }
     ]
 }

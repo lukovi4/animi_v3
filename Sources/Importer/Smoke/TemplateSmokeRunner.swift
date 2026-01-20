@@ -4,10 +4,6 @@ import TemplateSpec
 import SceneIR
 import LottieImport
 
-#if canImport(ImageIO)
-import ImageIO
-#endif
-
 // MARK: - TemplateSmokeRunner
 
 /// Runs template bundles through the full TVEEngine pipeline and reports results.
@@ -255,7 +251,8 @@ public struct TemplateSmokeRunner {
                 }
 
                 // Validate image and extract dimensions
-                let validationResult = validateAndExtractImageInfo(
+                // PR#26: Use shared validation from TemplateBundleLoader
+                let validationResult = TemplateBundleLoader.validateAndExtractImageInfo(
                     data: imageData,
                     filename: filename,
                     imagePath: imagePath
@@ -489,7 +486,8 @@ public struct TemplateSmokeRunner {
                 }
 
                 // Validate image and extract dimensions
-                let validationResult = validateAndExtractImageInfo(
+                // PR#26: Use shared validation from TemplateBundleLoader
+                let validationResult = TemplateBundleLoader.validateAndExtractImageInfo(
                     data: imageData,
                     filename: filename,
                     imagePath: imagePath
@@ -672,140 +670,6 @@ public struct TemplateSmokeRunner {
         }
     }
 
-    // MARK: - PR#21-fixup: Image Validation via ImageIO
-
-    /// Validates image data and extracts dimensions.
-    /// - Apple platforms: Uses ImageIO for real decode validation (pixelWidth/pixelHeight).
-    /// - Non-Apple platforms: Falls back to magic-bytes + header parsing (best-effort).
-    /// - Parameters:
-    ///   - data: Image file data
-    ///   - filename: Original filename for ImageInfo
-    ///   - imagePath: Full path for error messages
-    /// - Returns: `.success(ImageInfo)` or `.failure(ImportError)`
-    private static func validateAndExtractImageInfo(
-        data: Data,
-        filename: String,
-        imagePath: String
-    ) -> Result<ImageInfo, ImportError> {
-        #if canImport(ImageIO)
-        return validateWithImageIO(data: data, filename: filename, imagePath: imagePath)
-        #else
-        return validateWithFallback(data: data, filename: filename, imagePath: imagePath)
-        #endif
-    }
-
-    #if canImport(ImageIO)
-    /// Apple platforms: Real decode validation via ImageIO.
-    /// Uses pixelWidth/pixelHeight (not points, no scale).
-    private static func validateWithImageIO(
-        data: Data,
-        filename: String,
-        imagePath: String
-    ) -> Result<ImageInfo, ImportError> {
-        // Create image source from data
-        guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) could not be decoded (invalid format or corrupted)"
-            ))
-        }
-
-        // Check that source has at least one image
-        guard CGImageSourceGetCount(imageSource) > 0 else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) contains no image data"
-            ))
-        }
-
-        // Get image properties at index 0
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) has no readable properties"
-            ))
-        }
-
-        // Extract pixel dimensions (not points)
-        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) has no pixel dimensions"
-            ))
-        }
-
-        // Validate dimensions are positive
-        guard width > 0, height > 0 else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) has invalid dimensions (\(width)x\(height))"
-            ))
-        }
-
-        return .success(ImageInfo(width: width, height: height, filename: filename))
-    }
-    #endif
-
-    /// Non-Apple platforms: Fallback using magic bytes + header parsing.
-    /// Best-effort validation - may not catch all corrupted files.
-    private static func validateWithFallback(
-        data: Data,
-        filename: String,
-        imagePath: String
-    ) -> Result<ImageInfo, ImportError> {
-        guard data.count >= 24 else {
-            return .failure(.resourceInvalid(
-                message: "Image at \(imagePath) is too small to be valid"
-            ))
-        }
-
-        let bytes = [UInt8](data)
-
-        // Try PNG
-        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        if Array(bytes.prefix(8)) == pngMagic {
-            let width = Int(bytes[16]) << 24 | Int(bytes[17]) << 16 | Int(bytes[18]) << 8 | Int(bytes[19])
-            let height = Int(bytes[20]) << 24 | Int(bytes[21]) << 16 | Int(bytes[22]) << 8 | Int(bytes[23])
-            if width > 0 && height > 0 {
-                return .success(ImageInfo(width: width, height: height, filename: filename))
-            }
-            return .failure(.resourceInvalid(
-                message: "PNG at \(imagePath) has invalid dimensions (\(width)x\(height))"
-            ))
-        }
-
-        // Try JPEG
-        if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-            var i = 2
-            while i < bytes.count - 9 {
-                if bytes[i] == 0xFF {
-                    let marker = bytes[i + 1]
-                    // SOF0 (Baseline) or SOF2 (Progressive)
-                    if marker == 0xC0 || marker == 0xC2 {
-                        let height = Int(bytes[i + 5]) << 8 | Int(bytes[i + 6])
-                        let width = Int(bytes[i + 7]) << 8 | Int(bytes[i + 8])
-                        if width > 0 && height > 0 {
-                            return .success(ImageInfo(width: width, height: height, filename: filename))
-                        }
-                        return .failure(.resourceInvalid(
-                            message: "JPEG at \(imagePath) has invalid dimensions (\(width)x\(height))"
-                        ))
-                    }
-                    // Skip to next marker
-                    if marker != 0x00 && marker != 0xFF && marker != 0xD8 && marker != 0xD9 {
-                        let length = Int(bytes[i + 2]) << 8 | Int(bytes[i + 3])
-                        i += 2 + length
-                    } else {
-                        i += 1
-                    }
-                } else {
-                    i += 1
-                }
-            }
-            return .failure(.resourceInvalid(
-                message: "JPEG at \(imagePath) has no readable dimensions (SOF marker not found)"
-            ))
-        }
-
-        // Unknown format
-        return .failure(.resourceInvalid(
-            message: "Image at \(imagePath) is not a recognized format (PNG/JPEG supported)"
-        ))
-    }
+    // PR#26: Image validation moved to TemplateBundleLoader.validateAndExtractImageInfo
+    // SmokeRunner now uses shared implementation to avoid "two different truths"
 }

@@ -85,6 +85,16 @@ struct TVETool {
             let outputPath = args[3]
             compileLottie(input: inputPath, output: outputPath)
 
+        case "compile-template-bundle":
+            guard args.count >= 4 else {
+                printError("compile-template-bundle requires bundle folder and output path arguments")
+                printUsage()
+                exit(1)
+            }
+            let bundlePath = args[2]
+            let outputPath = args[3]
+            compileTemplateBundle(bundlePath: bundlePath, outputPath: outputPath)
+
         case "help", "--help", "-h":
             printUsage()
             exit(0)
@@ -296,6 +306,46 @@ struct TVETool {
         }
     }
 
+    // MARK: - PR#26: Bundle Compile Command
+
+    static func compileTemplateBundle(bundlePath: String, outputPath: String) {
+        let bundleURL = URL(fileURLWithPath: bundlePath)
+        let outputURL = URL(fileURLWithPath: outputPath)
+
+        // Compile bundle to SceneIR
+        let sceneIR: SceneIR
+        do {
+            sceneIR = try TemplateBundleImporter.compileSceneIR(bundleURL: bundleURL)
+        } catch let error as ImportError {
+            printError("\(error.category): \(error.message)")
+            exit(1)
+        } catch {
+            printError("COMPILE_FAILED: \(error.localizedDescription)")
+            exit(1)
+        }
+
+        // Create output directory if needed
+        let outputDir = outputURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        } catch {
+            // Directory may already exist, ignore
+        }
+
+        // Write output
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let outputData = try encoder.encode(sceneIR)
+            try outputData.write(to: outputURL)
+            print("OK")
+            exit(0)
+        } catch {
+            printError("COMPILE_FAILED: failed to write output: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     static func canonicalizeSceneIR(input inputPath: String, output outputPath: String) {
         let inputURL = URL(fileURLWithPath: inputPath)
         let outputURL = URL(fileURLWithPath: outputPath)
@@ -357,7 +407,8 @@ struct TVETool {
           validate-sceneir <path>               Validate a sceneir.json file
           validate-lottie <path>                Validate a Lottie JSON file
           canonicalize-sceneir <in> <out>       Canonicalize a sceneir.json file
-          compile-template <in> <out> [opts]    Compile template to sceneir
+          compile-template <in> <out> [opts]    Compile template.json to sceneir (no assets)
+          compile-template-bundle <dir> <out>   Compile template bundle folder to sceneir
           compile-lottie <in> <out>             Compile Lottie JSON to sceneir
           help                                  Show this help message
 
@@ -365,12 +416,19 @@ struct TVETool {
           --scene <sceneId>                     Scene to compile (default: first)
           --mode selected|full                  Mode (full not supported in PR#3)
 
+        Template bundle structure:
+          <bundle>/
+            template.json           Main template file
+            animations/*.json       Lottie animation files
+            images/*                Image assets
+
         Examples:
           tve-tool validate-template /path/to/template.json
           tve-tool validate-sceneir /path/to/sceneir.json
           tve-tool validate-lottie /path/to/animation.json
           tve-tool canonicalize-sceneir input.json output.json
           tve-tool compile-template template.json sceneir.json --scene scene1
+          tve-tool compile-template-bundle /path/to/bundle output.json
           tve-tool compile-lottie animation.json sceneir.json
         """)
     }

@@ -5,6 +5,7 @@
 //  Created by PR#16: Static Preview with placeholder rectangles
 //  Updated PR#17: Load real images + correct precomp sizes
 //  Updated PR#23-fixup: canvasScale at root level only (no per-node canvasScale)
+//  Updated PR#24: Clip MediaBlock content by slotRect (+ cornerRadius best-effort)
 //
 
 import SwiftUI
@@ -61,12 +62,26 @@ struct PreviewCanvas: View {
                     var worldTransformCache: [String: Mat3] = [:]
 
                     // Draw in renderOrder (back to front)
+                    // PR#24: Apply clipping for MediaBlock content (img_*/pc_* inside mb_*)
                     for nodeId in sceneIR.renderOrder {
                         guard let node = nodeIndex[nodeId] else {
                             continue
                         }
-                        let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
-                        drawNode(context: context, node: node, transform: worldTransform)
+
+                        // PR#24: Check if this is MediaBlock content that needs clipping
+                        if let clipInfo = getMediaBlockClipInfo(for: node, cache: &worldTransformCache) {
+                            // Draw with slot clipping
+                            drawNodeWithClip(
+                                context: context,
+                                node: node,
+                                clipInfo: clipInfo,
+                                cache: &worldTransformCache
+                            )
+                        } else {
+                            // Draw normally (non-MediaBlock content)
+                            let worldTransform = computeWorldTransform(for: node, cache: &worldTransformCache)
+                            drawNode(context: context, node: node, transform: worldTransform)
+                        }
                     }
                 }
                 .frame(width: canvasSize.width, height: canvasSize.height)
@@ -93,6 +108,143 @@ struct PreviewCanvas: View {
             Text(label)
                 .foregroundColor(.secondary)
         }
+    }
+
+    // MARK: - PR#24: MediaBlock Clipping
+
+    /// Info needed to clip MediaBlock content by slot bounds.
+    private struct MediaBlockClipInfo {
+        let containerWorld: Mat3       // mb_* world transform
+        let nodeLocal: Mat3            // img_*/pc_* local transform (relative to container)
+        let slotW: CGFloat             // slot width in canvas coordinates
+        let slotH: CGFloat             // slot height in canvas coordinates
+        let cornerRadius: CGFloat      // corner radius (0 if not specified)
+    }
+
+    /// PR#24 MUST-1: Check if node is MediaBlock content (img_*/pc_* with mb_* parent).
+    /// Returns clip info if clipping is needed, nil otherwise.
+    private func getMediaBlockClipInfo(for node: SceneIRNode, cache: inout [String: Mat3]) -> MediaBlockClipInfo? {
+        // Check if node id starts with img_ or pc_
+        let nodeId = node.id
+        guard nodeId.hasPrefix("img_") || nodeId.hasPrefix("pc_") else {
+            return nil
+        }
+
+        // Check if parent is mb_*
+        guard let parentId = node.parent, parentId.hasPrefix("mb_") else {
+            return nil
+        }
+
+        // Get container node (mb_*)
+        guard let containerNode = nodeIndex[parentId] else {
+            return nil
+        }
+
+        // Get slot dimensions from container's ext
+        guard let ext = containerNode.ext,
+              let slotWStr = ext["slotW"],
+              let slotHStr = ext["slotH"],
+              let slotW = Double(slotWStr),
+              let slotH = Double(slotHStr),
+              slotW > 0, slotH > 0 else {
+            return nil
+        }
+
+        // PR#24 MUST-2: Get corner radius (best-effort, priority: slotR → cornerRadius → cr)
+        let cornerRadius: CGFloat
+        if let rStr = ext["slotR"] ?? ext["cornerRadius"] ?? ext["cr"],
+           let r = Double(rStr), r > 0 {
+            cornerRadius = CGFloat(r)
+        } else {
+            cornerRadius = 0
+        }
+
+        // Compute container world transform
+        let containerWorld = computeWorldTransform(for: containerNode, cache: &cache)
+
+        // Compute node's local transform (relative to container, NOT world)
+        // PR#24 MUST-3: Use .identity as parent to avoid double parent transform
+        let nodeLocal = computeLocalTransform(node, parentTransform: .identity)
+
+        return MediaBlockClipInfo(
+            containerWorld: containerWorld,
+            nodeLocal: nodeLocal,
+            slotW: CGFloat(slotW),
+            slotH: CGFloat(slotH),
+            cornerRadius: cornerRadius
+        )
+    }
+
+    /// PR#24: Draw node with slot clipping applied.
+    /// Uses container transform for clip rect, then node's local transform for content.
+    ///
+    /// PR#24-fixup: Placeholder draws slotPath (clipRect), not localRect.
+    private func drawNodeWithClip(
+        context: GraphicsContext,
+        node: SceneIRNode,
+        clipInfo: MediaBlockClipInfo,
+        cache: inout [String: Mat3]
+    ) {
+        // Get node visual info (for color and image size)
+        let (size, color) = nodeVisualInfo(node)
+
+        // Create clipped context
+        var ctx = context
+
+        // Step 1: Apply container world transform (enter container space)
+        ctx.concatenate(clipInfo.containerWorld.cgAffineTransform)
+
+        // Step 2: Create clip rect centered at container origin
+        // mb_* position is at slot center, so clip is centered at (0, 0)
+        let clipRect = CGRect(
+            x: -clipInfo.slotW / 2,
+            y: -clipInfo.slotH / 2,
+            width: clipInfo.slotW,
+            height: clipInfo.slotH
+        )
+
+        // Step 3: Build slot path (with cornerRadius if available)
+        // PR#24-fixup MUST-5: cornerRadius best-effort (slotR → cornerRadius → cr)
+        let slotPath: Path
+        if clipInfo.cornerRadius > 0 {
+            slotPath = Path(roundedRect: clipRect, cornerRadius: clipInfo.cornerRadius)
+        } else {
+            slotPath = Path(clipRect)
+        }
+
+        // Step 4: Apply clip — active for both placeholder and image
+        // PR#24-fixup MUST-2: Clip applies to all MediaBlock content
+        ctx.clip(to: slotPath)
+
+        // Step 5: Draw content
+        if node.ty == .image,
+           let payload = node.payload,
+           case .image(let img) = payload,
+           let cgImage = resolvedImages[img.res] {
+            // PR#24-fixup MUST-3: Image uses containerWorld + nodeLocal
+            // Apply node's local transform (relative to container)
+            ctx.concatenate(clipInfo.nodeLocal.cgAffineTransform)
+
+            // Draw actual image in resource pixels
+            guard size.width > 0 && size.height > 0 else { return }
+            let localRect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+            let image = Image(decorative: cgImage, scale: 1.0)
+            ctx.draw(image, in: localRect)
+        } else {
+            // PR#24-fixup MUST-1: Placeholder draws slotPath, NOT localRect
+            // Placeholder shows the SLOT bounds, not the content
+            // No nodeLocal transform — we're already in container space
+            ctx.fill(slotPath, with: .color(color.opacity(0.25)))
+            ctx.stroke(slotPath, with: .color(color), lineWidth: 1)
+
+            // Draw node id label at center of slot
+            let text = Text(node.id)
+                .font(.system(size: 8))
+                .foregroundColor(color)
+            ctx.draw(text, at: CGPoint(x: 0, y: 0), anchor: .center)
+        }
+
+        // Note: SwiftUI Canvas automatically restores state after closure
     }
 
     // MARK: - Drawing

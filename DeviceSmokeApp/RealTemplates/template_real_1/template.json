@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "template-real-1",
+  "canvas": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "sceneId": "scene-1",
+      "durationFrames": 300,
+      "background": {
+        "id": "bg",
+        "z": 0,
+        "default": {
+          "type": "color",
+          "color": [0.9, 0.9, 0.9, 1]
+        },
+        "content": {
+          "allowed": ["color"],
+          "fit": "cover"
+        },
+        "audio": {
+          "enabled": false
+        }
+      },
+      "mediaBlocks": [
+        {
+          "id": "block-1",
+          "z": 10,
+          "slotRect": { "x": 0, "y": 0, "w": 540, "h": 960 },
+          "content": { "allowed": ["photo"], "fit": "cover" }
+        },
+        {
+          "id": "block-2",
+          "z": 11,
+          "slotRect": { "x": 540, "y": 0, "w": 540, "h": 960 },
+          "content": { "allowed": ["photo"], "fit": "cover" }
+        },
+        {
+          "id": "block-3",
+          "z": 12,
+          "slotRect": { "x": 0, "y": 960, "w": 540, "h": 960 },
+          "content": { "allowed": ["photo"], "fit": "cover" }
+        },
+        {
+          "id": "block-4",
+          "z": 13,
+          "slotRect": { "x": 540, "y": 960, "w": 540, "h": 960 },
+          "content": { "allowed": ["photo"], "fit": "cover" }
+        }
+      ],
+      "animationConfigurations": [
+        {
+          "id": "default",
+          "label": "4.1-4.4 Grid Animation",
+          "blocks": [
+            { "blockId": "block-1", "animationId": "anim-1" },
+            { "blockId": "block-2", "animationId": "anim-2" },
+            { "blockId": "block-3", "animationId": "anim-3" },
+            { "blockId": "block-4", "animationId": "anim-4" }
+          ]
+        }
+      ],
+      "selectedAnimationConfiguration": "default",
+      "resources": {
+        "animations": {
+          "anim-1": "anim-1.json",
+          "anim-2": "anim-2.json",
+          "anim-3": "anim-3.json",
+          "anim-4": "anim-4.json"
+        },
+        "images": {
+          "placeholder": "placeholder.png"
+        }
+      }
+    }
+  ]
+}
