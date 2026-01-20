@@ -6,10 +6,19 @@
 //  Updated PR#17: Load real images + correct precomp sizes
 //  Updated PR#23-fixup: canvasScale at root level only (no per-node canvasScale)
 //  Updated PR#24: Clip MediaBlock content by slotRect (+ cornerRadius best-effort)
+//  Updated PR#28: Real shape path rendering (rectangle/ellipse/bezier)
 //
 
 import SwiftUI
 import SceneIR
+
+// MARK: - Array Safe Subscript
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        return indices.contains(index) ? self[index] : nil
+    }
+}
 
 struct PreviewCanvas: View {
     let sceneIR: SceneIR
@@ -324,6 +333,12 @@ struct PreviewCanvas: View {
     }
 
     private func drawNode(context: GraphicsContext, node: SceneIRNode, transform: Mat3) {
+        // PR#28: Handle shape nodes with real path rendering
+        if node.ty == .shape {
+            drawShape(context: context, node: node, transform: transform)
+            return
+        }
+
         // Determine node size and color based on type
         let (size, color): (CGSize, Color) = nodeVisualInfo(node)
 
@@ -397,6 +412,162 @@ struct PreviewCanvas: View {
 
         // Stroke
         context.stroke(path, with: .color(color), lineWidth: 1)
+    }
+
+    // MARK: - PR#28: Shape Path Rendering
+
+    /// Draw shape node using real path from payload.
+    /// Builds CGPath from PathValue vertices/tangents and fills with color from FillSpec.
+    private func drawShape(context: GraphicsContext, node: SceneIRNode, transform: Mat3) {
+        // Get shape payload
+        guard let payload = node.payload,
+              case .shape(let shapePayload) = payload,
+              let trackPath = shapePayload.path,
+              let pathValue = trackPath.v else {
+            // No path data - fall back to placeholder
+            let corners = transform.transform(rect: CGRect(x: -25, y: -25, width: 50, height: 50))
+            drawPlaceholder(context: context, corners: corners, color: .orange)
+            return
+        }
+
+        // Build CGPath from PathValue (in local coordinates)
+        let cgPath = buildCGPath(from: pathValue)
+
+        // Get fill color and opacity
+        let fillColor: Color
+        let fillOpacity: CGFloat
+        if let fill = shapePayload.fill {
+            let colorValues = fill.color.v ?? [1, 1, 1, 1]
+            let r = CGFloat(colorValues.count > 0 ? colorValues[0] : 1)
+            let g = CGFloat(colorValues.count > 1 ? colorValues[1] : 1)
+            let b = CGFloat(colorValues.count > 2 ? colorValues[2] : 1)
+            let a = CGFloat(colorValues.count > 3 ? colorValues[3] : 1)
+            fillColor = Color(red: r, green: g, blue: b).opacity(Double(a))
+            fillOpacity = CGFloat(fill.opacity?.v ?? 1.0)
+        } else {
+            fillColor = .orange
+            fillOpacity = 1.0
+        }
+
+        // Apply world transform and draw
+        var ctx = context
+        ctx.concatenate(transform.cgAffineTransform)
+
+        // Convert CGPath to SwiftUI Path
+        let swiftUIPath = Path(cgPath)
+
+        // Fill with color and opacity
+        ctx.fill(swiftUIPath, with: .color(fillColor.opacity(Double(fillOpacity))))
+    }
+
+    /// Build CGPath from SceneIR PathValue.
+    /// Handles bezier curves with in/out tangents.
+    ///
+    /// PathValue format:
+    /// - p: vertices [[x, y], ...]
+    /// - i: in tangents (relative to vertex)
+    /// - o: out tangents (relative to vertex)
+    /// - c: closed path flag
+    private func buildCGPath(from pathValue: PathValue) -> CGPath {
+        let path = CGMutablePath()
+
+        let vertices = pathValue.p
+        let inTangents = pathValue.i
+        let outTangents = pathValue.o
+        let closed = pathValue.c
+
+        guard !vertices.isEmpty else { return path }
+
+        // Move to first vertex
+        let firstVertex = vertices[0]
+        let startPoint = CGPoint(
+            x: CGFloat(firstVertex.count > 0 ? firstVertex[0] : 0),
+            y: CGFloat(firstVertex.count > 1 ? firstVertex[1] : 0)
+        )
+        path.move(to: startPoint)
+
+        // Draw curves between consecutive vertices
+        for i in 1..<vertices.count {
+            let prevVertex = vertices[i - 1]
+            let currVertex = vertices[i]
+
+            let prevPoint = CGPoint(
+                x: CGFloat(prevVertex.count > 0 ? prevVertex[0] : 0),
+                y: CGFloat(prevVertex.count > 1 ? prevVertex[1] : 0)
+            )
+            let currPoint = CGPoint(
+                x: CGFloat(currVertex.count > 0 ? currVertex[0] : 0),
+                y: CGFloat(currVertex.count > 1 ? currVertex[1] : 0)
+            )
+
+            // Get tangents (relative to their vertices)
+            let outTangent = i - 1 < outTangents.count ? outTangents[i - 1] : [0, 0]
+            let inTangent = i < inTangents.count ? inTangents[i] : [0, 0]
+
+            // Control points are vertex + tangent (tangents are relative offsets)
+            let cp1 = CGPoint(
+                x: prevPoint.x + CGFloat(outTangent.count > 0 ? outTangent[0] : 0),
+                y: prevPoint.y + CGFloat(outTangent.count > 1 ? outTangent[1] : 0)
+            )
+            let cp2 = CGPoint(
+                x: currPoint.x + CGFloat(inTangent.count > 0 ? inTangent[0] : 0),
+                y: currPoint.y + CGFloat(inTangent.count > 1 ? inTangent[1] : 0)
+            )
+
+            // Check if tangents are zero (straight line)
+            let isStraight = (outTangent[safe: 0] ?? 0) == 0 &&
+                             (outTangent[safe: 1] ?? 0) == 0 &&
+                             (inTangent[safe: 0] ?? 0) == 0 &&
+                             (inTangent[safe: 1] ?? 0) == 0
+
+            if isStraight {
+                path.addLine(to: currPoint)
+            } else {
+                path.addCurve(to: currPoint, control1: cp1, control2: cp2)
+            }
+        }
+
+        // Close path if needed
+        if closed && vertices.count > 1 {
+            let lastVertex = vertices[vertices.count - 1]
+            let firstVertex = vertices[0]
+
+            let lastPoint = CGPoint(
+                x: CGFloat(lastVertex.count > 0 ? lastVertex[0] : 0),
+                y: CGFloat(lastVertex.count > 1 ? lastVertex[1] : 0)
+            )
+            let firstPoint = CGPoint(
+                x: CGFloat(firstVertex.count > 0 ? firstVertex[0] : 0),
+                y: CGFloat(firstVertex.count > 1 ? firstVertex[1] : 0)
+            )
+
+            // Get tangents for closing segment
+            let outTangent = outTangents.count > 0 ? outTangents[vertices.count - 1] : [0, 0]
+            let inTangent = inTangents.count > 0 ? inTangents[0] : [0, 0]
+
+            let cp1 = CGPoint(
+                x: lastPoint.x + CGFloat(outTangent.count > 0 ? outTangent[0] : 0),
+                y: lastPoint.y + CGFloat(outTangent.count > 1 ? outTangent[1] : 0)
+            )
+            let cp2 = CGPoint(
+                x: firstPoint.x + CGFloat(inTangent.count > 0 ? inTangent[0] : 0),
+                y: firstPoint.y + CGFloat(inTangent.count > 1 ? inTangent[1] : 0)
+            )
+
+            let isStraight = (outTangent[safe: 0] ?? 0) == 0 &&
+                             (outTangent[safe: 1] ?? 0) == 0 &&
+                             (inTangent[safe: 0] ?? 0) == 0 &&
+                             (inTangent[safe: 1] ?? 0) == 0
+
+            if isStraight {
+                path.closeSubpath()
+            } else {
+                path.addCurve(to: firstPoint, control1: cp1, control2: cp2)
+                path.closeSubpath()
+            }
+        }
+
+        return path
     }
 
     /// Get image resource ID from node

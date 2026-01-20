@@ -290,6 +290,46 @@ struct TemplateBundleImporterTests {
         #expect(err?.message.contains("empty") == true)
     }
 
+    // MARK: - PR#28: Path Validation Polish Tests
+
+    @Test("validateRelativePath rejects double slash (empty component)")
+    func testValidateRelativePath_RejectsDoubleSlash() {
+        // a//b.json - double slash = empty component
+        let err1 = TemplateBundleLoader.validateRelativePath("a//b.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("empty component") == true || err1?.message.contains("double slash") == true)
+
+        // a/b//c.json - nested double slash
+        let err2 = TemplateBundleLoader.validateRelativePath("a/b//c.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil)
+        #expect(err2?.message.contains("empty component") == true || err2?.message.contains("double slash") == true)
+
+        // animations//anim.json
+        let err3 = TemplateBundleLoader.validateRelativePath("animations//anim.json", resourceType: "Animation", resourceId: "a1")
+        #expect(err3 != nil)
+    }
+
+    @Test("validateRelativePath rejects trailing slash")
+    func testValidateRelativePath_RejectsTrailingSlash() {
+        // animations/ - trailing slash indicates directory
+        let err1 = TemplateBundleLoader.validateRelativePath("animations/", resourceType: "Animation", resourceId: "a1")
+        #expect(err1 != nil)
+        #expect(err1?.message.contains("trailing slash") == true)
+
+        // a/b/c/ - nested trailing slash
+        let err2 = TemplateBundleLoader.validateRelativePath("a/b/c/", resourceType: "Animation", resourceId: "a1")
+        #expect(err2 != nil)
+        #expect(err2?.message.contains("trailing slash") == true)
+    }
+
+    @Test("validateRelativePath allows valid paths without double slash or trailing slash")
+    func testValidateRelativePath_AllowsValidPaths() {
+        // Normal paths should still work
+        #expect(TemplateBundleLoader.validateRelativePath("anim.json", resourceType: "Animation", resourceId: "a1") == nil)
+        #expect(TemplateBundleLoader.validateRelativePath("animations/anim.json", resourceType: "Animation", resourceId: "a1") == nil)
+        #expect(TemplateBundleLoader.validateRelativePath("a/b/c/file.json", resourceType: "Animation", resourceId: "a1") == nil)
+    }
+
     // MARK: - PR#26-fixup2: Path Validation Integration Tests
 
     @Test("compile-template-bundle fails when animation path contains traversal (..)")

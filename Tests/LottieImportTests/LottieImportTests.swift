@@ -715,4 +715,150 @@ final class LottieImportTests: XCTestCase {
         XCTAssertEqual(error.category, "ANIMATION_INVALID")
         XCTAssertTrue(error.message.contains("non-positive duration"))
     }
+
+    // MARK: - PR#28: Rectangle/Ellipse Shape Path Tests
+
+    /// PR#28: Rectangle shape should have 4 vertices at correct positions
+    func testCompileLottie_RectangleShape_PathHasCorrectVertices() throws {
+        let animation = try loadLottie("lottie_shape_layer")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let shapeNode = sceneIR.nodes.first { $0.ty == .shape }
+        XCTAssertNotNil(shapeNode, "Should have shape node")
+
+        guard case .shape(let payload) = shapeNode?.payload,
+              let pathValue = payload.path?.v else {
+            XCTFail("Shape should have path with constant value")
+            return
+        }
+
+        // Rectangle should have 4 vertices
+        XCTAssertEqual(pathValue.p.count, 4, "Rectangle should have 4 vertices")
+        XCTAssertTrue(pathValue.c, "Rectangle path should be closed")
+
+        // Verify it's a 200x200 rect centered at [0,0]
+        // Vertices: [-100,-100], [100,-100], [100,100], [-100,100]
+        let expectedVertices: [[Float]] = [
+            [-100, -100],
+            [100, -100],
+            [100, 100],
+            [-100, 100]
+        ]
+        for (i, expected) in expectedVertices.enumerated() {
+            XCTAssertEqual(pathValue.p[i][0], expected[0], accuracy: 0.001, "Vertex \(i) X should be \(expected[0])")
+            XCTAssertEqual(pathValue.p[i][1], expected[1], accuracy: 0.001, "Vertex \(i) Y should be \(expected[1])")
+        }
+
+        // Rectangle tangents should be zero (straight lines)
+        for i in 0..<4 {
+            XCTAssertEqual(pathValue.i[i], [0, 0], "In tangent \(i) should be zero")
+            XCTAssertEqual(pathValue.o[i], [0, 0], "Out tangent \(i) should be zero")
+        }
+    }
+
+    /// PR#28: Ellipse shape should have 4 vertices with bezier tangents
+    func testCompileLottie_EllipseShape_PathHasCorrectVertices() throws {
+        let animation = try loadLottie("anim-ellipse")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let shapeNode = sceneIR.nodes.first { $0.ty == .shape }
+        XCTAssertNotNil(shapeNode, "Should have shape node")
+
+        guard case .shape(let payload) = shapeNode?.payload,
+              let pathValue = payload.path?.v else {
+            XCTFail("Ellipse shape should have path with constant value")
+            return
+        }
+
+        // Ellipse should have 4 vertices
+        XCTAssertEqual(pathValue.p.count, 4, "Ellipse should have 4 vertices")
+        XCTAssertTrue(pathValue.c, "Ellipse path should be closed")
+
+        // Ellipse 300x200 centered at [0,0]
+        // rx = 150, ry = 100
+        // Vertices: [150,0] (right), [0,100] (bottom), [-150,0] (left), [0,-100] (top)
+        let expectedVertices: [[Float]] = [
+            [150, 0],    // right
+            [0, 100],    // bottom
+            [-150, 0],   // left
+            [0, -100]    // top
+        ]
+        for (i, expected) in expectedVertices.enumerated() {
+            XCTAssertEqual(pathValue.p[i][0], expected[0], accuracy: 0.001, "Vertex \(i) X should be \(expected[0])")
+            XCTAssertEqual(pathValue.p[i][1], expected[1], accuracy: 0.001, "Vertex \(i) Y should be \(expected[1])")
+        }
+
+        // Ellipse tangents should be non-zero (bezier curves)
+        // kappa ≈ 0.5522847498
+        let kappa: Float = 0.5522847498
+        let hx = 150 * kappa  // ≈ 82.84
+        let hy = 100 * kappa  // ≈ 55.23
+
+        // Out tangents: right→down, bottom→left, left→up, top→right
+        XCTAssertEqual(pathValue.o[0][1], hy, accuracy: 1.0, "Right out tangent Y should be ~hy")
+        XCTAssertEqual(pathValue.o[1][0], -hx, accuracy: 1.0, "Bottom out tangent X should be ~-hx")
+
+        // In tangents: right←top, bottom←right, left←bottom, top←left
+        XCTAssertEqual(pathValue.i[0][1], -hy, accuracy: 1.0, "Right in tangent Y should be ~-hy")
+        XCTAssertEqual(pathValue.i[1][0], hx, accuracy: 1.0, "Bottom in tangent X should be ~hx")
+    }
+
+    /// PR#28: Ellipse fill color should be preserved
+    func testCompileLottie_EllipseShape_FillColorPreserved() throws {
+        let animation = try loadLottie("anim-ellipse")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        let shapeNode = sceneIR.nodes.first { $0.ty == .shape }
+        guard case .shape(let payload) = shapeNode?.payload,
+              let fill = payload.fill else {
+            XCTFail("Ellipse shape should have fill")
+            return
+        }
+
+        // Blue fill [0, 0, 1] + alpha
+        let color = fill.color.v ?? []
+        XCTAssertEqual(color.count, 4, "Color should have 4 components (RGBA)")
+        XCTAssertEqual(color[0], 0, accuracy: 0.001, "Red should be 0")
+        XCTAssertEqual(color[1], 0, accuracy: 0.001, "Green should be 0")
+        XCTAssertEqual(color[2], 1, accuracy: 0.001, "Blue should be 1")
+    }
+
+    // MARK: - PR#28: Determinism Test
+
+    /// PR#28: Compiling the same Lottie twice should produce identical SceneIR
+    func testCompileLottie_Determinism_SameInputSameOutput() throws {
+        let animation = try loadLottie("lottie_shape_layer")
+
+        let result1 = LottieToSceneIRCompiler.compile(animation)
+        let result2 = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR1) = result1,
+              case .success(let sceneIR2) = result2 else {
+            XCTFail("Both compilations should succeed")
+            return
+        }
+
+        // Encode both to JSON and compare
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let json1 = try encoder.encode(sceneIR1)
+        let json2 = try encoder.encode(sceneIR2)
+
+        XCTAssertEqual(json1, json2, "Two compilations of the same input should produce identical JSON")
+    }
 }

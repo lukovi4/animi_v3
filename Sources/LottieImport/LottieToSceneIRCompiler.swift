@@ -703,6 +703,9 @@ public enum LottieToSceneIRCompiler {
                 case .rect:
                     // Convert rect to path
                     path = buildRectPath(item)
+                case .ellipse:
+                    // PR#28: Convert ellipse to bezier path
+                    path = buildEllipsePath(item)
                 case .fill:
                     fill = buildFillSpec(item)
                 default:
@@ -818,6 +821,94 @@ public enum LottieToSceneIRCompiler {
         let zeroTangents: [[Float]] = [[0, 0], [0, 0], [0, 0], [0, 0]]
 
         let pathValue = PathValue(c: true, p: vertices, i: zeroTangents, o: zeroTangents)
+        return TrackPath(t: "path", v: pathValue, k: nil)
+    }
+
+    /// PR#28: Convert ellipse to bezier path with 4 points.
+    /// Uses cubic bezier approximation of circle/ellipse with kappa = 0.5522847498.
+    private static func buildEllipsePath(_ item: LottieShapeItem) -> TrackPath? {
+        // Get size from s property (width, height of ellipse bounding box)
+        guard let sizeProp = item.s, let sizeValue = sizeProp.k else { return nil }
+
+        let size: [Float]
+        switch sizeValue {
+        case .array(let arr):
+            size = arr
+        case .number(let num):
+            size = [num, num]
+        case .keyframes(let keyframes):
+            // For animated ellipse, use first keyframe value
+            if let first = keyframes.first, let s = first.s?.asArray {
+                size = s
+            } else {
+                return nil
+            }
+        case .shape:
+            return nil
+        }
+
+        guard size.count >= 2 else { return nil }
+
+        let w = size[0]
+        let h = size[1]
+        let rx = w / 2  // x radius
+        let ry = h / 2  // y radius
+
+        // Get position from p property (defaults to [0, 0])
+        var pos: [Float] = [0, 0]
+        if let posProp = item.p, let posValue = posProp.k {
+            switch posValue {
+            case .array(let arr):
+                pos = arr
+            case .number(let num):
+                pos = [num, num]
+            case .keyframes(let keyframes):
+                if let first = keyframes.first, let s = first.s?.asArray {
+                    pos = s
+                }
+            case .shape:
+                break
+            }
+        }
+
+        let cx = pos.count > 0 ? pos[0] : 0
+        let cy = pos.count > 1 ? pos[1] : 0
+
+        // Cubic bezier approximation of ellipse using kappa constant
+        // kappa = 4 * (sqrt(2) - 1) / 3 ≈ 0.5522847498
+        // This gives a very close approximation to a true ellipse
+        let kappa: Float = 0.5522847498
+
+        // Handle points for bezier curves (tangent offset from radius)
+        let hx = rx * kappa  // horizontal tangent offset
+        let hy = ry * kappa  // vertical tangent offset
+
+        // 4 vertices: right, bottom, left, top (clockwise from right)
+        let vertices: [[Float]] = [
+            [cx + rx, cy],       // right
+            [cx, cy + ry],       // bottom
+            [cx - rx, cy],       // left
+            [cx, cy - ry]        // top
+        ]
+
+        // In tangents (relative to vertex, coming INTO the vertex)
+        // For smooth curves, in tangent is perpendicular to radius at that point
+        let inTangents: [[Float]] = [
+            [0, -hy],            // right: comes from above
+            [hx, 0],             // bottom: comes from right
+            [0, hy],             // left: comes from below
+            [-hx, 0]             // top: comes from left
+        ]
+
+        // Out tangents (relative to vertex, going OUT from the vertex)
+        let outTangents: [[Float]] = [
+            [0, hy],             // right: goes to below
+            [-hx, 0],            // bottom: goes to left
+            [0, -hy],            // left: goes to above
+            [hx, 0]              // top: goes to right
+        ]
+
+        let pathValue = PathValue(c: true, p: vertices, i: inTangents, o: outTangents)
         return TrackPath(t: "path", v: pathValue, k: nil)
     }
 

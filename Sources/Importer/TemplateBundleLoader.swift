@@ -142,9 +142,13 @@ public enum TemplateBundleLoader {
     /// Validates that a resource path is safe (no traversal, no absolute paths).
     ///
     /// **PR#27:** Validates path by components to avoid false positives (e.g., `a..b.json` is valid).
+    /// **PR#28:** Added rejection of empty components (`//`) and trailing slash.
+    ///
     /// Rejects:
     /// - Empty path
     /// - Path components `.` or `..` (traversal)
+    /// - Empty path components (`a//b.json`)
+    /// - Trailing slash (`animations/`)
     /// - Backslash `\` (Windows path separator, security risk)
     /// - Absolute paths: starts with `/` or `~`
     /// - Windows drive letters: `C:` pattern (regex `^[A-Za-z]:`)
@@ -181,6 +185,13 @@ public enum TemplateBundleLoader {
             )
         }
 
+        // PR#28: Reject trailing slash (indicates directory, not file)
+        if path.hasSuffix("/") {
+            return .templateInvalid(
+                message: "\(resourceType) '\(resourceId)' path '\(path)' has trailing slash (must be a file, not directory)"
+            )
+        }
+
         // Reject Windows drive letters (e.g., C:, D:)
         if path.count >= 2 {
             let firstChar = path.first!
@@ -195,7 +206,7 @@ public enum TemplateBundleLoader {
         // Reject path traversal by checking components (. and ..)
         // Split by "/" manually (URL normalizes and removes . and ..)
         let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        for component in components {
+        for (index, component) in components.enumerated() {
             if component == ".." {
                 return .templateInvalid(
                     message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden traversal '..'"
@@ -204,6 +215,13 @@ public enum TemplateBundleLoader {
             if component == "." {
                 return .templateInvalid(
                     message: "\(resourceType) '\(resourceId)' path '\(path)' contains forbidden component '.'"
+                )
+            }
+            // PR#28: Reject empty components (e.g., a//b.json)
+            // Skip first component check (leading slash already handled above)
+            if component.isEmpty && index > 0 {
+                return .templateInvalid(
+                    message: "\(resourceType) '\(resourceId)' path '\(path)' contains empty component (double slash)"
                 )
             }
         }
