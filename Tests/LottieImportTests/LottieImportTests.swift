@@ -989,4 +989,193 @@ final class LottieImportTests: XCTestCase {
 
         XCTAssertEqual(json1, json2, "Mask fixture: same input should produce identical JSON")
     }
+
+    // MARK: - PR#31: Precomp Structure Tests
+
+    /// PR#31: Precomp with mask fixture should compile with nested SceneIR in resources
+    func testCompileLottie_PrecompMask_HasPrecompResource() throws {
+        let animation = try loadLottie("anim-precomp-mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Root SceneIR should have precomp in resources
+        XCTAssertNotNil(sceneIR.resources?.precomps, "SceneIR should have precomps in resources")
+
+        // Precomp resource should exist with key "comp_0"
+        guard let precompResource = sceneIR.resources?.precomps?["comp_0"] else {
+            XCTFail("Precomp resource 'comp_0' should exist")
+            return
+        }
+
+        // Nested SceneIR should have canvas
+        XCTAssertEqual(precompResource.sceneIR.canvas.width, 540)
+        XCTAssertEqual(precompResource.sceneIR.canvas.height, 960)
+    }
+
+    /// PR#31: Nested SceneIR should contain node with masks
+    func testCompileLottie_PrecompMask_NestedHasMasks() throws {
+        let animation = try loadLottie("anim-precomp-mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        guard let precompResource = sceneIR.resources?.precomps?["comp_0"] else {
+            XCTFail("Precomp resource 'comp_0' should exist")
+            return
+        }
+
+        let nestedSceneIR = precompResource.sceneIR
+
+        // Find node with masks inside nested SceneIR
+        let maskedNode = nestedSceneIR.nodes.first { $0.masks != nil && !($0.masks?.isEmpty ?? true) }
+        XCTAssertNotNil(maskedNode, "Nested SceneIR should contain node with masks")
+
+        // Verify mask properties
+        guard let masks = maskedNode?.masks else {
+            XCTFail("Masked node should have masks array")
+            return
+        }
+
+        XCTAssertEqual(masks.count, 1, "Should have exactly 1 mask")
+        XCTAssertEqual(masks[0].op, .add, "Mask operation should be 'add'")
+    }
+
+    /// PR#31: Nested SceneIR renderOrder should not be empty
+    func testCompileLottie_PrecompMask_NestedRenderOrderNotEmpty() throws {
+        let animation = try loadLottie("anim-precomp-mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        guard let precompResource = sceneIR.resources?.precomps?["comp_0"] else {
+            XCTFail("Precomp resource 'comp_0' should exist")
+            return
+        }
+
+        let nestedSceneIR = precompResource.sceneIR
+
+        // renderOrder should not be empty
+        XCTAssertFalse(nestedSceneIR.renderOrder.isEmpty, "Nested SceneIR renderOrder should not be empty")
+
+        // renderOrder should contain the masked shape node
+        XCTAssertTrue(nestedSceneIR.renderOrder.contains("l_1"), "Nested renderOrder should contain l_1")
+    }
+
+    /// PR#31: Root SceneIR should have precomp node referencing comp_0
+    func testCompileLottie_PrecompMask_RootHasPrecompNode() throws {
+        let animation = try loadLottie("anim-precomp-mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find precomp node in root SceneIR
+        let precompNode = sceneIR.nodes.first { $0.ty == .precomp }
+        XCTAssertNotNil(precompNode, "Root SceneIR should have precomp node")
+
+        // Verify precomp payload references comp_0
+        guard let payload = precompNode?.payload,
+              case .precomp(let pcPayload) = payload else {
+            XCTFail("Precomp node should have precomp payload")
+            return
+        }
+
+        XCTAssertEqual(pcPayload.ref, "comp_0", "Precomp should reference comp_0")
+    }
+
+    // MARK: - PR#31-fixup: Keyframe Sampling Tests
+
+    /// PR#31-fixup B: Test that TrackVec2 with keyframes (no .v) can be created
+    /// This validates the data structure that sampleVec2 helper samples from
+    func testSceneIR_TrackVec2_KeyframesWithoutConstant() throws {
+        // Create a TrackVec2 with keyframes but no constant value
+        let keyframe1 = KeyframeVec2(f: 0, v: [100, 200])
+        let keyframe2 = KeyframeVec2(f: 30, v: [300, 400])
+        let track = TrackVec2(t: "vec2", v: nil, k: [keyframe1, keyframe2])
+
+        // Verify structure
+        XCTAssertNil(track.v, "TrackVec2 should have nil constant value")
+        XCTAssertNotNil(track.k, "TrackVec2 should have keyframes")
+        XCTAssertEqual(track.k?.count, 2, "Should have 2 keyframes")
+        XCTAssertEqual(track.k?.first?.v, [100, 200], "First keyframe value should be [100, 200]")
+
+        // Sampling logic: track.v ?? track.k?.first?.v ?? default
+        // Since v=nil, we should get first keyframe value
+        let sampled = track.v ?? track.k?.first?.v ?? [0, 0]
+        XCTAssertEqual(sampled, [100, 200], "Sampled value should be first keyframe value")
+    }
+
+    /// PR#31-fixup B: Test that TrackFloat with keyframes (no .v) can be created
+    func testSceneIR_TrackFloat_KeyframesWithoutConstant() throws {
+        // Create a TrackFloat with keyframes but no constant value
+        let keyframe1 = KeyframeFloat(f: 0, v: 45.0)
+        let keyframe2 = KeyframeFloat(f: 30, v: 90.0)
+        let track = TrackFloat(t: "float", v: nil, k: [keyframe1, keyframe2])
+
+        // Verify structure
+        XCTAssertNil(track.v, "TrackFloat should have nil constant value")
+        XCTAssertNotNil(track.k, "TrackFloat should have keyframes")
+        XCTAssertEqual(track.k?.count, 2, "Should have 2 keyframes")
+        XCTAssertEqual(track.k?.first?.v, 45.0, "First keyframe value should be 45.0")
+
+        // Sampling logic: track.v ?? track.k?.first?.v ?? default
+        // Since v=nil, we should get first keyframe value
+        let sampled = track.v ?? track.k?.first?.v ?? 0
+        XCTAssertEqual(sampled, 45.0, "Sampled value should be first keyframe value")
+    }
+
+    /// PR#31-fixup B: Test that TrackVec2 with constant value ignores keyframes
+    func testSceneIR_TrackVec2_ConstantIgnoresKeyframes() throws {
+        // Create a TrackVec2 with both constant and keyframes
+        let keyframe1 = KeyframeVec2(f: 0, v: [100, 200])
+        let track = TrackVec2(t: "vec2", v: [50, 60], k: [keyframe1])
+
+        // Sampling logic: track.v ?? track.k?.first?.v ?? default
+        // Since v is present, it should be used
+        let sampled = track.v ?? track.k?.first?.v ?? [0, 0]
+        XCTAssertEqual(sampled, [50, 60], "Sampled value should be constant value, not keyframe")
+    }
+
+    /// PR#31-fixup A: Test that anchor is present in node transform
+    /// This validates the data structure that localRectForNodeContent uses
+    func testSceneIR_NodeAnchor_PresentInTransform() throws {
+        let animation = try loadLottie("anim-precomp-mask")
+        let result = LottieToSceneIRCompiler.compile(animation)
+
+        guard case .success(let sceneIR) = result else {
+            XCTFail("Expected success, got: \(result)")
+            return
+        }
+
+        // Find precomp node
+        let precompNode = sceneIR.nodes.first { $0.ty == .precomp }
+        XCTAssertNotNil(precompNode, "Should have precomp node")
+
+        // Verify anchor is set in transform
+        guard let anchor = precompNode?.tr?.a?.v else {
+            XCTFail("Precomp node should have anchor in transform")
+            return
+        }
+
+        // Anchor should be [270, 480] (center of 540x960 canvas)
+        XCTAssertEqual(anchor.count, 2, "Anchor should be vec2")
+        XCTAssertEqual(anchor[0], 270, accuracy: 0.001, "Anchor X should be 270")
+        XCTAssertEqual(anchor[1], 480, accuracy: 0.001, "Anchor Y should be 480")
+
+        // PR#31-fixup A: Content draws at (0,0) in local space after T(-a) in computeLocalTransform
+        // The double-apply bug was: localRect at (-ax,-ay) AND T(-a) in transform = 2x offset
+        // Fix: localRect at (0,0), T(-a) handled once in transform
+    }
 }

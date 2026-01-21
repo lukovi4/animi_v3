@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "requires": ["core.v1"],
+  "canvas": { "width": 1080, "height": 1920, "fps": 30, "frameCount": 90 },
+  "nodes": [
+    {
+      "id": "pc_root",
+      "ty": "precomp",
+      "ref": "comp_a",
+      "time": { "t": "float", "v": 0.0 },
+      "tr": {
+        "p": { "t": "vec2", "v": [540, 960] },
+        "a": { "t": "vec2", "v": [540, 960] },
+        "s": { "t": "vec2", "v": [1, 1] }
+      }
+    }
+  ],
+  "renderOrder": ["pc_root"],
+  "resources": {
+    "images": {
+      "image_0": {
+        "w": 540,
+        "h": 960,
+        "uri": "images/image_0.png",
+        "cs": "srgb",
+        "alpha": "straight"
+      }
+    },
+    "precomps": {
+      "comp_a": {
+        "sceneIR": {
+          "version": 1,
+          "requires": ["core.v1"],
+          "canvas": { "width": 1080, "height": 1920, "fps": 30, "frameCount": 90 },
+          "nodes": [
+            {
+              "id": "pc_nested",
+              "ty": "precomp",
+              "ref": "comp_b",
+              "time": { "t": "float", "v": 0.0 },
+              "tr": {
+                "p": { "t": "vec2", "v": [540, 960] },
+                "a": { "t": "vec2", "v": [540, 960] },
+                "s": { "t": "vec2", "v": [1, 1] }
+              }
+            }
+          ],
+          "renderOrder": ["pc_nested"],
+          "resources": {
+            "precomps": {
+              "comp_b": {
+                "sceneIR": {
+                  "version": 1,
+                  "requires": ["core.v1"],
+                  "canvas": { "width": 1080, "height": 1920, "fps": 30, "frameCount": 90 },
+                  "nodes": [
+                    {
+                      "id": "l_1",
+                      "ty": "image",
+                      "res": "image_0",
+                      "tr": {
+                        "p": { "t": "vec2", "v": [270, 480] },
+                        "a": { "t": "vec2", "v": [270, 480] },
+                        "s": { "t": "vec2", "v": [1, 1] }
+                      },
+                      "masks": [
+                        {
+                          "op": "add",
+                          "path": {
+                            "t": "path",
+                            "k": [
+                              {
+                                "f": 0,
+                                "v": {
+                                  "c": true,
+                                  "p": [[270, 0], [0, 480], [270, 960], [540, 480]],
+                                  "i": [[0,0], [0,0], [0,0], [0,0]],
+                                  "o": [[0,0], [0,0], [0,0], [0,0]]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "renderOrder": ["l_1"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
